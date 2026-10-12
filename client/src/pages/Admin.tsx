@@ -1,12 +1,11 @@
 /** AODA Editorial Matéria Viva — estúdio de catálogo, reservado a perfis administradores. */
 import { AlertTriangle, BarChart3, Box, CheckCircle2, ChevronRight, CreditCard, ImagePlus, LayoutDashboard, Loader2, LockKeyhole, PackagePlus, Search, Settings, Shapes, ShoppingBag, Tag, UsersRound, X } from "lucide-react";
 import { useState } from "react";
-import { Link } from "wouter";
+import { Link, Redirect } from "wouter";
 import { formatKz, type Product, type ProductCategory } from "@/data/catalog";
 import { useCatalog } from "@/contexts/CatalogContext";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { startLogin } from "@/const";
 import { aodaAsset } from "@/lib/assets";
 import { RemoteImage } from "@/components/RemoteImage";
 import { toast } from "sonner";
@@ -17,13 +16,13 @@ const categories: ProductCategory[] = ["T-shirts", "Casacos", "Acessórios", "Ob
 export default function Admin() {
   const { user, loading, isAuthenticated } = useAuth();
   if (loading) return <AdminAccess title="A preparar o estúdio." message="Estamos a confirmar o teu perfil AODA." />;
-  if (!isAuthenticated) return <AdminAccess title="O estúdio é reservado." message="Entra com a conta de administrador para gerir produtos, categorias e encomendas." login />;
+  if (!isAuthenticated) return <Redirect to="/login" />;
   if (user?.role !== "admin") return <AdminAccess title="Este é um perfil Cliente." message="O teu perfil pode guardar peças e comprar. A gestão do catálogo está reservada ao administrador." />;
   return <AdminWorkspace />;
 }
 
-function AdminAccess({ title, message, login = false }: { title: string; message: string; login?: boolean }) {
-  return <div className="admin-access"><div><LockKeyhole size={30} /><p className="eyebrow dark"><span /> AODA / acesso protegido</p><h1>{title}</h1><p>{message}</p><div>{login ? <button type="button" onClick={() => startLogin()} className="button button-dark">Entrar como administrador <ChevronRight size={17} /></button> : <Link href="/account" className="button button-dark">Ir para a minha conta <ChevronRight size={17} /></Link>}<Link href="/shop" className="text-link">Explorar a coleção</Link></div></div></div>;
+function AdminAccess({ title, message }: { title: string; message: string }) {
+  return <div className="admin-access"><div><LockKeyhole size={30} /><p className="eyebrow dark"><span /> AODA / acesso protegido</p><h1>{title}</h1><p>{message}</p><div><Link href="/account" className="button button-dark">Ir para a minha conta <ChevronRight size={17} /></Link><Link href="/shop" className="text-link">Explorar a coleção</Link></div></div></div>;
 }
 
 function AdminWorkspace() {

@@ -1,5 +1,0 @@
-# AODA
-
-This file is provided as a compatibility alias for llms.txt.
-
-Sitemap: https://www.aoda-store.com/sitemap.xml
