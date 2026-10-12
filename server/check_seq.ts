@@ -28,7 +28,7 @@ const regions = [
 async function check() {
   const parsed = new URL(process.env.DATABASE_URL!);
   const password = parsed.password;
-  const projectRef = "REDACTED_PROJECT";
+  const projectRef = "mgepnitymsldzotgmmub";
   const user = `postgres.${projectRef}`;
 
   for (const region of regions) {

@@ -1,0 +1,24 @@
+# AODA
+
+AODA is a contemporary fashion and objects brand focused on editorial pieces, functional silhouettes, and culturally informed design.
+
+## Homepage
+https://www.aoda-store.com/
+
+## Shop
+https://www.aoda-store.com/shop
+
+## Story
+https://www.aoda-store.com/story
+
+## Contact
+https://www.aoda-store.com/contact
+
+## Account
+https://www.aoda-store.com/account
+
+## Sitemap
+https://www.aoda-store.com/sitemap.xml
+
+## Robots
+https://www.aoda-store.com/robots.txt

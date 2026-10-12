@@ -29,7 +29,7 @@ const regions = [
 async function checkRegion(region: string) {
   const parsed = new URL(process.env.DATABASE_URL!);
   const password = parsed.password;
-  const projectRef = "REDACTED_PROJECT";
+  const projectRef = "mgepnitymsldzotgmmub";
   const user = `postgres.${projectRef}`;
   const host = `aws-0-${region}.pooler.supabase.com`;
 

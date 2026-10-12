@@ -1,0 +1,26 @@
+/** AODA Editorial Matéria Viva — router principal e rotas de compra, conta e estúdio. */
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import ErrorBoundary from "./components/ErrorBoundary";
+import { StoreProvider } from "./contexts/StoreContext";
+import { CatalogProvider } from "./contexts/CatalogContext";
+import { SessionProvider } from "./contexts/SessionContext";
+import { Route, Switch } from "wouter";
+import Home from "./pages/Home";
+import Shop from "./pages/Shop";
+import { CategoryPage } from "./pages/CategoryPage";
+import Auth from "./pages/Auth";
+import Cart from "./pages/Cart";
+import Account from "./pages/Account";
+import Admin from "./pages/Admin";
+import Checkout from "./pages/Checkout";
+import Contact from "./pages/Contact";
+import NotFound from "./pages/NotFound";
+import { aodaAsset } from "@/lib/assets";
+import { buildOrganizationSchema, SeoMeta } from "@/lib/seo";
+
+function Story() { return <>
+  <SeoMeta title="A nossa história | AODA" description="AODA é uma casa de moda e objetos pensada para acompanhar identidade, memória e presença em Luanda." canonical="https://www.aoda-store.com/story" image="https://www.aoda-store.com/og-image.jpg" schema={buildOrganizationSchema()} />
+  <div className="story-page"><div className="story-image"><img src={aodaAsset("modelLogin")} alt="Modelo AODA" /></div><div><p className="eyebrow dark"><span /> A nossa história</p><h1>AODA é matéria,<br /><em>memória e presença.</em></h1><p>Uma casa de moda e objetos construída para acompanhar tudo o que escolhes mostrar, guardar e transformar.</p></div></div>
+</>; }
+export default function App() { return <ErrorBoundary><SessionProvider><CatalogProvider><StoreProvider><TooltipProvider><Toaster richColors position="top-right" /><Switch><Route path="/" component={Home} /><Route path="/shop" component={Shop} /><Route path="/Casacos" component={() => <CategoryPage category="Casacos" />} /><Route path="/casacos" component={() => <CategoryPage category="Casacos" />} /><Route path="/Objetos" component={() => <CategoryPage category="Objetos" />} /><Route path="/objetos" component={() => <CategoryPage category="Objetos" />} /><Route path="/login" component={Auth} /><Route path="/cart" component={Cart} /><Route path="/account" component={Account} /><Route path="/admin" component={Admin} /><Route path="/checkout" component={Checkout} /><Route path="/story" component={Story} /><Route path="/contact" component={Contact} /><Route component={NotFound} /></Switch></TooltipProvider></StoreProvider></CatalogProvider></SessionProvider></ErrorBoundary>; }

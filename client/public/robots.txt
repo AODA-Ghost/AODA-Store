@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://www.aoda-store.com/sitemap.xml
+
+# Optional: block admin/private areas if added later
+Disallow: /admin/
+Disallow: /api/

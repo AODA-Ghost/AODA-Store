@@ -1,0 +1,57 @@
+/** AODA Editorial Matéria Viva — checkout ligado a encomendas e inventário transacional. */
+import { Banknote, Check, ChevronLeft, FileUp, Loader2, MapPin, ShieldCheck, Truck } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Link } from "wouter";
+import { toast } from "sonner";
+import { SiteHeader } from "@/components/SiteHeader";
+import { formatKz } from "@/data/catalog";
+import { useStore } from "@/contexts/StoreContext";
+import { trpc } from "@/lib/trpc";
+import { RemoteImage } from "@/components/RemoteImage";
+
+type PaymentMethod = "transfer" | "cod";
+const PAYMENT_INFO: Record<PaymentMethod, { icon: typeof Banknote; title: string; note: string }> = {
+  transfer: { icon: Banknote, title: "Transferência bancária", note: "Recebe os dados e envia o comprovativo para revisão." },
+  cod: { icon: Truck, title: "Pagamento na entrega", note: "Paga quando a tua encomenda chegar." },
+};
+
+export default function Checkout() {
+  const { cart, cartTotal, clearCart } = useStore();
+  const [method, setMethod] = useState<PaymentMethod>("transfer");
+  const [proof, setProof] = useState<File | null>(null);
+  const [confirmedOrder, setConfirmedOrder] = useState<{ orderNumber: string; total: number } | null>(null);
+  const shipping = cart.length ? 1800 : 0;
+  const grandTotal = cartTotal + shipping;
+  const orderNumber = useMemo(() => `AODA-${String(Date.now()).slice(-6)}`, []);
+  const utils = trpc.useUtils();
+  const createOrder = trpc.orders.create.useMutation({
+    onSuccess(order) {
+      clearCart();
+      utils.inventory.list.invalidate();
+      setConfirmedOrder({ orderNumber: order.orderNumber, total: order.total });
+      toast.success("Encomenda confirmada e stock reservado.");
+    },
+    onError(error) { toast.error(error.message || "Não foi possível confirmar a encomenda."); },
+  });
+
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!cart.length) { toast.error("O carrinho está vazio."); return; }
+    if (method === "transfer" && !proof) { toast.error("Envia o comprovativo para a transferência poder ser revista."); return; }
+    const data = new FormData(event.currentTarget);
+    createOrder.mutate({
+      paymentMethod: method,
+      customerName: String(data.get("fullName") || ""),
+      customerPhone: String(data.get("phone") || ""),
+      customerEmail: String(data.get("email") || ""),
+      shippingAddress: String(data.get("address") || ""),
+      province: String(data.get("province") || ""),
+      municipality: String(data.get("municipality") || ""),
+      items: cart.map(line => ({ externalId: line.id, quantity: line.quantity, selectedSize: line.selectedSize, selectedColor: line.selectedColor })),
+    });
+  };
+
+  if (confirmedOrder) return <div className="paper-shell"><SiteHeader /><main className="checkout-main"><section className="checkout-complete"><div className="complete-mark"><Check size={30} /></div><p className="eyebrow dark"><span /> Encomenda confirmada</p><h1>Está guardada<br /><em>para ti.</em></h1><p>A encomenda <strong>{confirmedOrder.orderNumber}</strong> entrou no estúdio e o stock das peças foi atualizado automaticamente.</p><div className="complete-total"><span>Total reservado</span><strong>{formatKz(confirmedOrder.total)}</strong></div><Link href="/shop" className="button button-teal">Continuar a explorar</Link><Link href="/account" className="text-link">Ver a minha conta</Link></section></main></div>;
+
+  return <div className="paper-shell"><SiteHeader /><main className="checkout-main"><Link href="/cart" className="checkout-back"><ChevronLeft size={17} /> Voltar ao carrinho</Link><div className="checkout-heading"><div><p className="eyebrow dark"><span /> Checkout / {orderNumber}</p><h1>Quase na<br /><em>tua mão.</em></h1></div><p>O estúdio confirma a disponibilidade de cada peça antes de criar a encomenda e reservar o stock.</p></div>{!cart.length ? <section className="checkout-empty"><h2>Não há peças para confirmar.</h2><Link href="/shop" className="button button-dark">Ir para a coleção</Link></section> : <form className="checkout-layout" onSubmit={submit}><section className="checkout-form"><div className="checkout-step"><div className="step-marker">01</div><div className="step-content"><h2>Entrega</h2><p>Para sabermos onde a tua seleção vai chegar.</p><div className="checkout-fields"><label>Nome completo<input required name="fullName" placeholder="O teu nome" /></label><label>Telefone<input required name="phone" inputMode="tel" placeholder="+244 9XX XXX XXX" /></label><label className="wide">E-mail<input required name="email" type="email" placeholder="o-teu-email@exemplo.com" /></label><label className="wide">Morada<input required name="address" placeholder="Rua, bairro e referência" /></label><label>Província<select required name="province" defaultValue=""><option value="" disabled>Escolher</option><option>Luanda</option><option>Benguela</option><option>Huíla</option><option>Outra</option></select></label><label>Município<input required name="municipality" placeholder="Ex.: Talatona" /></label></div></div></div><div className="checkout-step"><div className="step-marker">02</div><div className="step-content"><h2>Pagamento</h2><p>Escolhe a forma mais confortável para ti.</p><div className="payment-options">{(Object.keys(PAYMENT_INFO) as PaymentMethod[]).map((key) => { const item = PAYMENT_INFO[key]; const Icon = item.icon; return <button key={key} type="button" onClick={() => setMethod(key)} className={method === key ? "payment-option selected" : "payment-option"}><span className="payment-radio"><i /></span><Icon size={19} /><span><strong>{item.title}</strong><small>{item.note}</small></span></button>; })}</div>{method === "transfer" && <div className="transfer-box"><div className="transfer-head"><Banknote size={19} /><div><strong>Dados para transferência</strong><span>Usa o teu número de encomenda como referência.</span></div></div><dl><div><dt>Banco</dt><dd>Banco Atlântico</dd></div><div><dt>Titular</dt><dd>Stefanio Elisandro Suluka Costa</dd></div><div><dt>IBAN</dt><dd>AO06 0055 0000 5258 7795 1018 3</dd></div></dl><label className="proof-upload"><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => setProof(event.target.files?.[0] || null)} /><FileUp size={21} /><span><strong>{proof ? proof.name : "Enviar comprovativo"}</strong><small>JPG, PNG, WEBP ou PDF · máximo 5 MB</small></span><b>{proof ? <Check size={16} /> : "Selecionar"}</b></label></div>}{method === "cod" && <div className="payment-hint"><Truck size={20} /><p><strong>Pagamento na entrega</strong> A encomenda reserva o stock agora e será confirmada antes da expedição.</p></div>}</div></div><div className="checkout-step"><div className="step-marker">03</div><div className="step-content"><h2>Confirmação</h2><p>Ao confirmar, o estúdio valida o stock atual e cria a tua encomenda.</p><label className="terms-check"><input required type="checkbox" /> <span>Li e aceito os termos de compra e a política de privacidade.</span></label><button className="button button-teal checkout-submit" type="submit" disabled={createOrder.isPending}>{createOrder.isPending ? <><Loader2 className="animate-spin" size={18} /> A confirmar stock…</> : <>Confirmar encomenda <Check size={18} /></>}</button></div></div></section><aside className="checkout-summary"><p className="eyebrow dark"><span /> A tua seleção</p>{cart.map((line) => <article key={`${line.id}-${line.selectedSize}-${line.selectedColor}`}><RemoteImage src={line.image} alt="" /><div><h3>{line.name}</h3><p>{line.selectedColor} · {line.selectedSize} · {line.quantity} un.</p></div><strong>{formatKz(line.price * line.quantity)}</strong></article>)}<div className="summary-row"><span>Subtotal</span><strong>{formatKz(cartTotal)}</strong></div><div className="summary-row"><span>Entrega</span><strong>{formatKz(shipping)}</strong></div><div className="summary-grand"><span>Total</span><strong>{formatKz(grandTotal)}</strong></div><p className="checkout-secure"><ShieldCheck size={15} /> O teu pedido será tratado com atenção pelo estúdio.</p></aside></form>}</main></div>;
+}

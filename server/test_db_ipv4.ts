@@ -30,7 +30,7 @@ async function testConnection() {
   }
 
   console.log("Tentando conectar...");
-  console.log("Host: db.REDACTED_PROJECT.supabase.co:5432\n");
+  console.log("Host: db.mgepnitymsldzotgmmub.supabase.co:5432\n");
 
   try {
     console.log("1️⃣  Teste com socket customizado (IPv4 forçado):");

@@ -25,7 +25,7 @@ if (fs.existsSync(envPath)) {
 async function run() {
   const parsed = new URL(process.env.DATABASE_URL!);
   const password = parsed.password;
-  const projectRef = "REDACTED_PROJECT";
+  const projectRef = "mgepnitymsldzotgmmub";
   const user = `postgres.${projectRef}`;
   
   // Test pooler with ipv4first on standard regions

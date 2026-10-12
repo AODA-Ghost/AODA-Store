@@ -22,7 +22,7 @@ if (fs.existsSync(envPath)) {
 async function testPoolerDirect() {
   const parsed = new URL(process.env.DATABASE_URL!);
   const password = parsed.password;
-  const projectRef = "REDACTED_PROJECT";
+  const projectRef = "mgepnitymsldzotgmmub";
   const user = `postgres.${projectRef}`;
   
   // Try all standard AWS regions for Supabase
