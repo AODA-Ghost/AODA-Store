@@ -72,10 +72,11 @@ export async function updateProfile(input: { id: string; name?: string; email?: 
   return result[0] ?? (await upsertProfile({ id: input.id, name: nextName, email: nextEmail, role: input.role || previous.role || "client" })); }
 export async function getProfile(id: string) { const db = getDb(); if (!db) return undefined; return (await db.select().from(profiles).where(eq(profiles.id, id)).limit(1))[0]; }
 function parseStringArray(value: string | null, fallback: string[]) { try { const parsed: unknown = value ? JSON.parse(value) : fallback; return Array.isArray(parsed) && parsed.every(item => typeof item === "string") ? parsed : fallback; } catch { return fallback; } }
-function serializeProduct(product: InventoryProduct) { return { externalId: product.externalId, name: product.name, category: product.category, image: product.image || "/aoda-favicon.png", gallery: parseStringArray(product.galleryJson, product.image ? [product.image] : []), tag: product.tag, description: product.description, colors: parseStringArray(product.colorsJson, ["AODA"]), sizes: parseStringArray(product.sizesJson, ["Único"]), price: product.price, stock: product.stock, lowStockThreshold: product.lowStockThreshold }; }
+function serializeProduct(product: InventoryProduct) { return { id: product.id, externalId: product.externalId, name: product.name, category: product.category, image: product.image || "/aoda-favicon.png", gallery: parseStringArray(product.galleryJson, product.image ? [product.image] : []), tag: product.tag, description: product.description, colors: parseStringArray(product.colorsJson, ["AODA"]), sizes: parseStringArray(product.sizesJson, ["Único"]), price: product.price, stock: product.stock, lowStockThreshold: product.lowStockThreshold }; }
 export type CatalogProductInput = { name: string; category: string; image: string; gallery: string[]; tag: string; description: string; colors: string[]; sizes: string[]; price: number; stock: number; lowStockThreshold?: number };
 function fallbackCatalogProducts() {
-  return inventorySeed.map((product) => ({
+  return inventorySeed.map((product, index) => ({
+    id: String(index),
     externalId: product.externalId,
     name: product.name,
     category: product.category,
@@ -174,7 +175,7 @@ function serializeOrder(order: Order, items: OrderItem[]) {
     total: order.total,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
-    items: items.map(item => ({ id: item.id, productName: item.productName, unitPrice: item.unitPrice, quantity: item.quantity, selectedSize: item.selectedSize, selectedColor: item.selectedColor })),
+    items: items.map(item => ({ id: item.id, inventoryProductId: item.inventoryProductId, productName: item.productName, unitPrice: item.unitPrice, quantity: item.quantity, selectedSize: item.selectedSize, selectedColor: item.selectedColor })),
   };
 }
 
