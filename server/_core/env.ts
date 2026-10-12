@@ -62,6 +62,9 @@ export function validateServerEnvironment(env: Record<string, string | undefined
     TWILIO_AUTH_TOKEN: env.TWILIO_AUTH_TOKEN?.trim() || undefined,
     TWILIO_WHATSAPP_FROM: env.TWILIO_WHATSAPP_FROM?.trim()?.replace(/^whatsapp:/, "") || undefined,
     OWNER_WHATSAPP_TO: env.OWNER_WHATSAPP_TO?.trim()?.replace(/^whatsapp:/, "") || undefined,
+    TWILIO_CONTENT_SID_NEW_ORDER: env.TWILIO_CONTENT_SID_NEW_ORDER?.trim() || undefined,
+    TWILIO_CONTENT_SID_LOW_STOCK: env.TWILIO_CONTENT_SID_LOW_STOCK?.trim() || undefined,
+    TWILIO_CONTENT_SID_PROOF: env.TWILIO_CONTENT_SID_PROOF?.trim() || undefined,
     RATE_LIMIT_PER_MINUTE: env.RATE_LIMIT_PER_MINUTE ?? "500",
     CORS_ALLOWED_ORIGINS: getAllowedOrigins(env.CORS_ALLOWED_ORIGINS),
   };

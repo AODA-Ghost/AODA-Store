@@ -23,6 +23,16 @@ export async function storageSignedUrl(bucket: string, key: string, expiresInSec
   return data?.signedUrl ?? null;
 }
 
+export async function storageDelete(bucket: string, key: string) {
+  if (!supabaseAdmin) throw new Error("Supabase Storage não está configurado. Defina SUPABASE_SERVICE_ROLE_KEY no servidor.");
+  const { error } = await supabaseAdmin.storage.from(bucket).remove([key]);
+  if (error) throw new Error(`Remoção falhou: ${error.message}`);
+}
+
 export async function paymentProofSignedUrl(key: string, expiresInSeconds = 3600) {
   return storageSignedUrl(paymentProofBucket, key, expiresInSeconds);
+}
+
+export async function deletePaymentProof(key: string) {
+  return storageDelete(paymentProofBucket, key);
 }

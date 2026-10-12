@@ -91,7 +91,7 @@ as $$
     and o.id::text = (storage.foldername(name))[2]
 $$;
 
--- Leitura: só o dono da encomenda ou um admin (via auth.uid() no cliente).
+-- Leitura: só o dono da encomenda ou um admin.
 -- O servidor usa SERVICE_ROLE (ignora RLS) para gerar signed URLs curtas.
 drop policy if exists payment_proofs_read on storage.objects;
 create policy payment_proofs_read
@@ -99,9 +99,11 @@ on storage.objects
 for select
 using (
   bucket_id = 'payment-proofs'
-  and (
-    public.is_admin()
-    or auth.uid() = public.payment_proof_order_id(name)
+  and exists (
+    select 1
+    from public.orders o
+    where o.id::text = (storage.foldername(name))[2]
+      and (o.user_id = auth.uid() or public.is_admin())
   )
 );
 
@@ -121,6 +123,7 @@ drop policy if exists payment_proofs_delete on storage.objects;
 -- O cliente NUNCA cria/edita encomendas diretamente na BD: tudo passa pelo
 -- servidor tRPC (service role). Remove o insert permissivo da migration base.
 drop policy if exists orders_own_insert on orders;
+drop policy if exists order_items_own_insert on order_items;
 
 -- Leitura: apenas o dono ou admin.
 drop policy if exists orders_own_read on orders;
@@ -139,9 +142,7 @@ with check (public.is_admin());
 
 -- 4.2 ORDER_ITEMS
 -- O cliente não escreve order_items diretamente (sem política → só service role).
-drop policy if exists order_items_own_insert on order_items;
 
--- Leitura: só se a encomenda for do utilizador (ou admin).
 drop policy if exists order_items_own_read on order_items;
 create policy order_items_own_read
 on order_items
@@ -172,6 +173,27 @@ with check (
   public.is_admin()
   or (id = auth.uid() and role = (select role from public.profiles where id = auth.uid()))
 );
+
+create or replace function public.prevent_profile_role_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if old.role is distinct from new.role and not public.is_admin() then
+    raise exception 'A role do perfil não pode ser alterada diretamente.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_role_guard on profiles;
+create trigger profiles_role_guard
+before update on profiles
+for each row
+when (old.role is distinct from new.role)
+execute procedure public.prevent_profile_role_change();
 
 -- 4.4 INVENTORY_PRODUCTS
 -- Leitura pública apenas de peças ativas; escrita/delete apenas admin.

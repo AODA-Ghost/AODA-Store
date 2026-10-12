@@ -67,8 +67,12 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: "12mb" }));
-  app.use(express.urlencoded({ extended: true }));
+  app.use("/api/trpc", (req, res, next) => {
+    const isProofUpload = req.originalUrl.includes("orders.uploadProof");
+    const parser = express.json({ limit: isProofUpload ? "8mb" : "12mb" });
+    parser(req, res, next);
+  });
+  app.use("/api/trpc", express.urlencoded({ extended: true, limit: "8mb" }));
   app.use("/api/trpc", createExpressMiddleware({ router: appRouter, createContext }));
 
   if (isProduction) {

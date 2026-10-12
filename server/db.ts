@@ -126,36 +126,49 @@ export async function createOrderWithInventory(userId: string | null, input: Ord
     }
   }
 
-  return db.transaction(async tx => {
-    if (idempotencyKey) {
-      const existing = (await tx.select().from(orders).where(eq(orders.idempotencyKey, idempotencyKey.toLowerCase())).limit(1))[0];
+  try {
+    return await db.transaction(async tx => {
+      if (idempotencyKey) {
+        const existing = (await tx.select().from(orders).where(eq(orders.idempotencyKey, idempotencyKey.toLowerCase())).limit(1))[0];
+        if (existing) {
+          return { orderId: existing.id, orderNumber: existing.orderNumber, subtotal: existing.subtotal, shippingFee: existing.shippingFee, total: existing.total, newlyLowStock: [], inserted: false };
+        }
+      }
+
+      const externalIds = requested.map(item => item.externalId);
+      const products = await tx.select().from(inventoryProducts).where(and(inArray(inventoryProducts.externalId, externalIds), eq(inventoryProducts.active, true)));
+      if (products.length !== externalIds.length) throw new Error("Uma ou mais peças já não estão disponíveis.");
+      const byId = new Map(products.map(product => [product.externalId, product]));
+      const newlyLowStock: { name: string; stock: number }[] = [];
+      for (const line of requested) {
+        const product = byId.get(line.externalId)!;
+        const nextStock = product.stock - line.quantity;
+        if (product.stock > product.lowStockThreshold && nextStock <= product.lowStockThreshold) newlyLowStock.push({ name: product.name, stock: nextStock });
+        const result = await tx.update(inventoryProducts).set({ stock: sql`${inventoryProducts.stock} - ${line.quantity}`, updatedAt: new Date() }).where(and(eq(inventoryProducts.id, product.id), gte(inventoryProducts.stock, line.quantity))).returning({ id: inventoryProducts.id });
+        if (!result.length) throw new Error(`${product.name} já não tem stock suficiente.`);
+      }
+      const subtotal = requested.reduce((sum, line) => sum + (byId.get(line.externalId)?.price || 0) * line.quantity, 0);
+      const shippingFee = 1800;
+      const orderNumber = `AODA-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const inserted = await tx.insert(orders).values({ orderNumber, userId, idempotencyKey: idempotencyKey?.toLowerCase() || null, paymentMethod: input.paymentMethod, customerName: input.customerName, customerEmail: input.customerEmail, customerPhone: input.customerPhone, shippingAddress: input.shippingAddress, province: input.province, municipality: input.municipality, subtotal, shippingFee, total: subtotal + shippingFee }).returning({ id: orders.id });
+      const orderId = inserted[0].id;
+      await tx.insert(orderItems).values(input.items.map(line => { const product = byId.get(line.externalId)!; return { orderId, inventoryProductId: product.id, productName: product.name, unitPrice: product.price, quantity: line.quantity, selectedSize: line.selectedSize, selectedColor: line.selectedColor }; }));
+      const result = { orderId, orderNumber, subtotal, shippingFee, total: subtotal + shippingFee, newlyLowStock, inserted: true };
+      if (idempotencyKey) { idempotencyCache.set(idempotencyKey.toLowerCase(), { ...result, inserted: false, expiresAt: Date.now() + 15 * 60 * 1000 }); }
+      return result;
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const code = typeof error === "object" && error && "code" in error ? String((error as { code?: string }).code) : undefined;
+    if (idempotencyKey && code === "23505") {
+      const existing = (await db.select().from(orders).where(eq(orders.idempotencyKey, idempotencyKey.toLowerCase())).limit(1))[0];
       if (existing) {
         return { orderId: existing.id, orderNumber: existing.orderNumber, subtotal: existing.subtotal, shippingFee: existing.shippingFee, total: existing.total, newlyLowStock: [], inserted: false };
       }
     }
-
-    const externalIds = requested.map(item => item.externalId);
-    const products = await tx.select().from(inventoryProducts).where(and(inArray(inventoryProducts.externalId, externalIds), eq(inventoryProducts.active, true)));
-    if (products.length !== externalIds.length) throw new Error("Uma ou mais peças já não estão disponíveis.");
-    const byId = new Map(products.map(product => [product.externalId, product]));
-    const newlyLowStock: { name: string; stock: number }[] = [];
-    for (const line of requested) {
-      const product = byId.get(line.externalId)!;
-      const nextStock = product.stock - line.quantity;
-      if (product.stock > product.lowStockThreshold && nextStock <= product.lowStockThreshold) newlyLowStock.push({ name: product.name, stock: nextStock });
-      const result = await tx.update(inventoryProducts).set({ stock: sql`${inventoryProducts.stock} - ${line.quantity}`, updatedAt: new Date() }).where(and(eq(inventoryProducts.id, product.id), gte(inventoryProducts.stock, line.quantity))).returning({ id: inventoryProducts.id });
-      if (!result.length) throw new Error(`${product.name} já não tem stock suficiente.`);
-    }
-    const subtotal = requested.reduce((sum, line) => sum + (byId.get(line.externalId)?.price || 0) * line.quantity, 0);
-    const shippingFee = 1800;
-    const orderNumber = `AODA-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-    const inserted = await tx.insert(orders).values({ orderNumber, userId, idempotencyKey: idempotencyKey?.toLowerCase() || null, paymentMethod: input.paymentMethod, customerName: input.customerName, customerEmail: input.customerEmail, customerPhone: input.customerPhone, shippingAddress: input.shippingAddress, province: input.province, municipality: input.municipality, subtotal, shippingFee, total: subtotal + shippingFee }).returning({ id: orders.id });
-    const orderId = inserted[0].id;
-    await tx.insert(orderItems).values(input.items.map(line => { const product = byId.get(line.externalId)!; return { orderId, inventoryProductId: product.id, productName: product.name, unitPrice: product.price, quantity: line.quantity, selectedSize: line.selectedSize, selectedColor: line.selectedColor }; }));
-    const result = { orderId, orderNumber, subtotal, shippingFee, total: subtotal + shippingFee, newlyLowStock, inserted: true };
-    if (idempotencyKey) { idempotencyCache.set(idempotencyKey.toLowerCase(), { ...result, inserted: false, expiresAt: Date.now() + 15 * 60 * 1000 }); }
-    return result;
-  }); }
+    throw new Error(message);
+  }
+}
 
 function serializeOrder(order: Order, items: OrderItem[]) {
   return {
@@ -224,10 +237,27 @@ export async function setPaymentProofPath(orderId: string, path: string) {
   if (!result.length) throw new Error("Encomenda não encontrada.");
 }
 
+export async function getOrderStats() {
+  const db = await requireDb();
+  const [row] = await db.select({
+    totalOrders: sql<number>`count(*)::int`,
+    pendingOrders: sql<number>`count(*) filter (where status = 'pending')::int`,
+    totalRevenue: sql<number>`coalesce(sum(case when status <> 'cancelled' then total else 0 end), 0)::int`,
+    monthlyRevenue: sql<number>`coalesce(sum(case when status <> 'cancelled' and created_at >= date_trunc('month', current_date) then total else 0 end), 0)::int`,
+  }).from(orders);
+
+  return {
+    totalOrders: Number(row?.totalOrders ?? 0),
+    pendingOrders: Number(row?.pendingOrders ?? 0),
+    totalRevenue: Number(row?.totalRevenue ?? 0),
+    monthlyRevenue: Number(row?.monthlyRevenue ?? 0),
+  };
+}
+
 export async function updateOrderStatus(orderId: string, nextStatus: OrderStatus) {
   const db = await requireDb();
   return db.transaction(async tx => {
-    const current = (await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1))[0];
+    const current = (await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1).for("update"))[0];
     if (!current) throw new Error("Encomenda não encontrada.");
     if (!canTransition(current.status, nextStatus)) throw new Error(`Transição inválida: ${current.status} → ${nextStatus}.`);
     const items = (await loadOrderItems(tx, [orderId])).get(orderId) ?? [];

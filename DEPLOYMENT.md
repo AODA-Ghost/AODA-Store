@@ -25,10 +25,15 @@ Copia `.env.local.example` para `.env.local` e preenche os valores reais. **Nunc
 | `RATE_LIMIT_PER_MINUTE` | Não | Limite por minuto (default 500) |
 | `TWILIO_ACCOUNT_SID` | Não | Notificações WhatsApp (Twilio) |
 | `TWILIO_AUTH_TOKEN` | Não | Token da API Twilio |
-| `TWILIO_WHATSAPP_FROM` | Não | Número WhatsApp do Twilio (ex. `+14155238886`) |
+| `TWILIO_WHATSAPP_FROM` | Não | Número WhatsApp do Twilio; em sandbox ou número aprovado, conforme o caso |
 | `OWNER_WHATSAPP_TO` | Não | Número do dono para receber notificações |
+| `TWILIO_CONTENT_SID_NEW_ORDER` | Não | Template aprovado para nova encomenda (ContentSid) |
+| `TWILIO_CONTENT_SID_LOW_STOCK` | Não | Template aprovado para stock baixo |
+| `TWILIO_CONTENT_SID_PROOF` | Não | Template aprovado para comprovativo recebido |
 
 As variáveis opcionais de WhatsApp são todas-ou-nada: se alguma faltar, o servidor NÃO falha — as notificações caem para `console.info` (comportamento de desenvolvimento).
+
+Quando existem templates aprovados, o servidor usa `ContentSid` + `ContentVariables`. Se não existirem, usa texto livre (`Body`). Os templates só funcionam quando a conversa está dentro da janela de 24h ou quando a conta tem o template aprovado para aquele uso, por isso a fallback em texto livre continua a ser a opção segura em produção para contas ainda não certificadas.
 
 ## 3. Base de dados (Supabase)
 

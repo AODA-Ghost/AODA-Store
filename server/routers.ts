@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { createInventoryProduct, createOrderWithInventory, getOrderById, listFavorites, listInventory, listLowStock, listOrdersForAdmin, listOrdersForUser, setInventoryStock, setPaymentProofPath, toggleFavorite, updateInventoryProduct, updateOrderStatus, updateProfile } from "./db";
-import { paymentProofSignedUrl, storagePut, storagePutProof } from "./storage";
+import { createInventoryProduct, createOrderWithInventory, getOrderById, getOrderStats, listFavorites, listInventory, listLowStock, listOrdersForAdmin, listOrdersForUser, setInventoryStock, setPaymentProofPath, toggleFavorite, updateInventoryProduct, updateOrderStatus, updateProfile } from "./db";
+import { deletePaymentProof, paymentProofSignedUrl, storagePut, storagePutProof } from "./storage";
 import { notifyOwner } from "./_core/notification";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { systemRouter } from "./_core/systemRouter";
@@ -166,23 +166,32 @@ export const appRouter = router({
       try {
         const order = await createOrderWithInventory(ctx.user?.id || null, input);
         if (order.inserted) {
-          try {
-            await notifyOwner({
-              title: "AODA / nova encomenda",
-              content: `${order.orderNumber} · ${input.customerName} · ${new Intl.NumberFormat("pt-AO").format(order.total)} Kz · ${input.paymentMethod === "transfer" ? "transferência (comprovativo por rever)" : "pagamento na entrega"}.`
-            });
-          } catch (error) {
-            console.warn("[Orders] Owner notification unavailable:", error);
-          }
+          const notificationContent = `${order.orderNumber} · ${input.customerName} · ${new Intl.NumberFormat("pt-AO").format(order.total)} Kz · ${input.paymentMethod === "transfer" ? "transferência (comprovativo por rever)" : "pagamento na entrega"}.`;
+          void notifyOwner({
+            title: "AODA / nova encomenda",
+            content: notificationContent,
+            templateKey: "new-order",
+            variables: {
+              "1": order.orderNumber,
+              "2": input.customerName,
+              "3": new Intl.NumberFormat("pt-AO").format(order.total),
+            },
+          }).catch((error) => {
+            console.error("[Orders] Owner notification unavailable:", error);
+          });
           if (order.newlyLowStock.length) {
-            try {
-              await notifyOwner({
-                title: "AODA / alerta de stock baixo",
-                content: `${order.newlyLowStock.map(item => `${item.name}: ${item.stock} un.`).join(" · ")} após a encomenda ${order.orderNumber}.`
-              });
-            } catch (error) {
-              console.warn("[Inventory] Owner notification unavailable:", error);
-            }
+            const lowStockContent = `${order.newlyLowStock.map(item => `${item.name}: ${item.stock} un.`).join(" · ")} após a encomenda ${order.orderNumber}.`;
+            void notifyOwner({
+              title: "AODA / alerta de stock baixo",
+              content: lowStockContent,
+              templateKey: "low-stock",
+              variables: {
+                "1": order.orderNumber,
+                "2": order.newlyLowStock.map(item => `${item.name}: ${item.stock} un.`).join(" · "),
+              },
+            }).catch((error) => {
+              console.error("[Inventory] Owner notification unavailable:", error);
+            });
           }
         }
         return order;
@@ -202,6 +211,17 @@ export const appRouter = router({
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "Não foi possível carregar as tuas encomendas. Tente novamente."
+        });
+      }
+    }),
+    stats: adminProcedure.query(async () => {
+      try {
+        return await getOrderStats();
+      } catch (error) {
+        console.error("[Orders Stats] Error:", error);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Não foi possível carregar as estatísticas da loja."
         });
       }
     }),
@@ -249,6 +269,11 @@ export const appRouter = router({
 
       const order = await getOrderById(input.orderId);
       if (!order) throw new TRPCError({ code: "NOT_FOUND", message: "Encomenda não encontrada." });
+      const matchesCustomerEmail = input.customerEmail.toLowerCase() === order.customerEmail.toLowerCase();
+      const isOwnerOrAdmin = Boolean(ctx.user && (ctx.user.id === order.userId || ctx.user.role === "admin"));
+      if (!isOwnerOrAdmin && !matchesCustomerEmail) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Este comprovativo não pode ser anexado a esta encomenda." });
+      }
       if (!canUploadProof(order, ctx.user, input.customerEmail)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Esta encomenda já não aceita comprovativos." });
       }
@@ -265,15 +290,24 @@ export const appRouter = router({
         await setPaymentProofPath(order.id, key);
       } catch (error) {
         console.error("[Upload Proof] Persist error:", error);
+        try {
+          await deletePaymentProof(key);
+        } catch (cleanupError) {
+          console.error("[Upload Proof] Cleanup error:", cleanupError);
+        }
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível associar o comprovativo à encomenda." });
       }
-      try {
-        await notifyOwner({
-          title: "AODA / comprovativo recebido",
-          content: `${order.orderNumber} · ${order.customerName} · comprovativo para rever.`
-        });
-      } catch (error) {
-        console.warn("[Orders] Owner notification unavailable:", error);
-      }
+      void notifyOwner({
+        title: "AODA / comprovativo recebido",
+        content: `${order.orderNumber} · ${order.customerName} · comprovativo para rever.`,
+        templateKey: "proof",
+        variables: {
+          "1": order.orderNumber,
+          "2": order.customerName,
+        },
+      }).catch((error) => {
+        console.error("[Orders] Owner notification unavailable:", error);
+      });
       return { ok: true, path: key };
     }),
     getProofUrl: protectedProcedure.input(z.object({ orderId: z.string().uuid() })).query(async ({ ctx, input }) => {

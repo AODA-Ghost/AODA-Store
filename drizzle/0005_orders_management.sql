@@ -4,45 +4,50 @@
 --
 -- CONDIÇÃO: aplicar após a migration 0004 (e NÃO as 0000–0003, que são legado
 -- MySQL incompatível). É idempotente para as colunas; a reconstrução do enum é
--- segura para repetir (usa tipos temporários).
-
--- =============================================================================
--- 1) Novas colunas em orders
--- =============================================================================
+-- segura para repetir em uma BD já atualizada.
 
 alter table "orders" add column if not exists "payment_proof_path" text;
-
 alter table "orders" add column if not exists "idempotency_key" varchar(128);
 
--- Índice único: permite múltiplos NULL (Postgres trata NULL != NULL), logo
--- encomendas sem chave não conflitam entre si.
 create unique index if not exists "orders_idempotency_key_unique"
   on "orders" ("idempotency_key");
 
--- =============================================================================
--- 2) Reconstruir o enum order_status
---    Antigo: pending, paid, cancelled, fulfilled
---    Novo:   pending, confirmed, shipped, delivered, cancelled
---    Mapeamento de dados: paid -> confirmed · fulfilled -> delivered
--- =============================================================================
+-- Reconstroi o enum para o workflow da AODA sem perder dados existentes.
+do $$
+begin
+  if exists (
+    select 1
+    from pg_type t
+    join pg_namespace n on n.oid = t.typnamespace
+    where n.nspname = 'public' and t.typname = 'order_status'
+  ) then
+    if exists (
+      select 1
+      from unnest(enum_range(null::public.order_status)) as value
+      where value in ('paid', 'fulfilled')
+    ) then
+      create type public.order_status_new as enum ('pending', 'confirmed', 'shipped', 'delivered', 'cancelled');
 
-create type "order_status_new" as enum (
-  'pending', 'confirmed', 'shipped', 'delivered', 'cancelled'
-);
+      alter table "orders" add column if not exists "status_new" public.order_status_new;
+      update "orders"
+      set "status_new" = case
+        when "status" = 'paid' then 'confirmed'::public.order_status_new
+        when "status" = 'fulfilled' then 'delivered'::public.order_status_new
+        when "status" = 'cancelled' then 'cancelled'::public.order_status_new
+        when "status" = 'pending' then 'pending'::public.order_status_new
+        else 'pending'::public.order_status_new
+      end;
 
-alter table "orders" add column "status_new" "order_status_new";
+      alter table "orders" drop column if exists "status";
+      alter table "orders" rename column "status_new" to "status";
+      alter table "orders" alter column "status" set default 'pending'::public.order_status_new;
+      alter table "orders" alter column "status" set not null;
 
-update "orders" set "status_new" = 'confirmed'::"order_status_new" where "status" = 'paid';
-update "orders" set "status_new" = 'delivered'::"order_status_new" where "status" = 'fulfilled';
-update "orders" set "status_new" = 'cancelled'::"order_status_new" where "status" = 'cancelled';
-update "orders" set "status_new" = 'pending'::"order_status_new" where "status" = 'pending';
-update "orders" set "status_new" = 'pending'::"order_status_new" where "status_new" is null;
-
-alter table "orders" drop column "status";
-alter table "orders" rename column "status_new" to "status";
-alter table "orders" alter column "status" set not null;
-alter table "orders" alter column "status" set default 'pending'::"order_status_new";
-
-alter type "order_status" rename to "order_status_old";
-alter type "order_status_new" rename to "order_status";
-drop type "order_status_old";
+      alter type public.order_status rename to order_status_old;
+      alter type public.order_status_new rename to order_status;
+      drop type if exists public.order_status_old;
+    end if;
+  else
+    create type if not exists public.order_status as enum ('pending', 'confirmed', 'shipped', 'delivered', 'cancelled');
+  end if;
+end $$;

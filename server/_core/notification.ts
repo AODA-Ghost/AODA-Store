@@ -3,6 +3,13 @@ import https from "node:https";
 export type OwnerNotification = {
   title: string;
   content: string;
+  templateKey?: "new-order" | "low-stock" | "proof";
+  variables?: Record<string, string>;
+};
+
+type TwilioTemplateOptions = {
+  contentSid: string;
+  contentVariables: Record<string, string>;
 };
 
 function twilioWhatsAppConfig() {
@@ -14,19 +21,58 @@ function twilioWhatsAppConfig() {
   return { sid, token, from, to };
 }
 
-function sendTwilioWhatsApp(message: string) {
+function twilioTemplateFor(notification: OwnerNotification): TwilioTemplateOptions | null {
+  const templateKey = notification.templateKey ?? (notification.title.toLowerCase().includes("nova encomenda") ? "new-order" : notification.title.toLowerCase().includes("stock baixo") ? "low-stock" : notification.title.toLowerCase().includes("comprovativo") ? "proof" : undefined);
+  if (!templateKey) return null;
+
+  const sid = (() => {
+    switch (templateKey) {
+      case "new-order": return process.env.TWILIO_CONTENT_SID_NEW_ORDER?.trim() || undefined;
+      case "low-stock": return process.env.TWILIO_CONTENT_SID_LOW_STOCK?.trim() || undefined;
+      case "proof": return process.env.TWILIO_CONTENT_SID_PROOF?.trim() || undefined;
+    }
+  })();
+
+  if (!sid) return null;
+
+  const orderNumber = notification.variables?.order_number ?? notification.title.match(/[A-Z0-9-]{6,}/)?.[0] ?? "AODA-ORDER";
+  const customerName = notification.variables?.customer_name ?? notification.content.match(/(?:^|\s)([A-ZÀ-ÖØ-Ý][a-zà-öø-ÿ]+(?:\s+[A-ZÀ-ÖØ-Ý][a-zà-öø-ÿ]+)*)/)?.[0]?.trim() ?? "Cliente";
+
+  const variables = {
+    ...(notification.variables ?? {}),
+    order_number: orderNumber,
+    customer_name: customerName,
+    message: notification.content,
+    "1": notification.title,
+    "2": notification.content,
+  };
+
+  return { contentSid: sid, contentVariables: variables };
+}
+
+function sendTwilioWhatsApp(message: string, options?: TwilioTemplateOptions) {
   return new Promise<void>((resolve, reject) => {
     const config = twilioWhatsAppConfig();
     if (!config) {
       resolve();
       return;
     }
-    const payload = new URLSearchParams({ From: `whatsapp:${config.from}`, To: `whatsapp:${config.to}`, Body: message }).toString();
+
+    const payload = new URLSearchParams({
+      From: `whatsapp:${config.from}`,
+      To: `whatsapp:${config.to}`,
+      ...(options?.contentSid ? {
+        ContentSid: options.contentSid,
+        ContentVariables: JSON.stringify(options.contentVariables),
+      } : {
+        Body: message,
+      }),
+    }).toString();
+
     const request = https.request({
       host: "api.twilio.com",
       path: `/2010-04-01/Accounts/${encodeURIComponent(config.sid)}/Messages.json`,
       method: "POST",
-      timeout: 8000,
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         "Content-Length": Buffer.byteLength(payload),
@@ -37,27 +83,42 @@ function sendTwilioWhatsApp(message: string) {
       response.on("data", (chunk) => { body += chunk; });
       response.on("end", () => {
         const ok = response.statusCode !== undefined && response.statusCode >= 200 && response.statusCode < 300;
-        if (ok) resolve();
-        else reject(new Error(`WhatsApp API respondeu ${response.statusCode}: ${body.slice(0, 200)}`));
+        if (ok) return resolve();
+        const parsedBody = body.slice(0, 400);
+        console.error("[Owner notification] Falha ao notificar por Twilio", {
+          statusCode: response.statusCode,
+          body: parsedBody,
+        });
+        reject(new Error(`WhatsApp API respondeu ${response.statusCode}: ${parsedBody}`));
       });
     });
-    request.on("timeout", () => request.destroy(new Error("Tempo limite (8s) ao enviar a notificação.")));
+
+    if (typeof request.setTimeout === "function") {
+      request.setTimeout(8000, () => {
+        request.destroy(new Error("Tempo limite (8s) ao enviar a notificação."));
+      });
+    }
     request.on("error", reject);
     request.write(payload);
     request.end();
   });
 }
 
-export async function notifyOwner(notification: OwnerNotification, send: (message: string) => Promise<void> = sendTwilioWhatsApp): Promise<void> {
+export async function notifyOwner(notification: OwnerNotification, send: (message: string, options?: TwilioTemplateOptions) => Promise<void> = sendTwilioWhatsApp): Promise<void> {
   const message = `${notification.title}\n${notification.content}`;
   const config = twilioWhatsAppConfig();
   if (!config) {
     console.info(`[Owner notification] ${notification.title}: ${notification.content}`);
     return;
   }
+
+  const template = twilioTemplateFor(notification);
   try {
-    await send(message);
+    await send(message, template ?? undefined);
   } catch (error) {
-    console.warn("[Owner notification] Falha ao notificar por WhatsApp:", error instanceof Error ? error.message : String(error));
+    console.error("[Owner notification] Falha ao notificar por WhatsApp:", {
+      title: notification.title,
+      message: error instanceof Error ? error.message : String(error),
+    });
   }
 }

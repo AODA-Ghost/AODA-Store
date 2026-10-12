@@ -34,6 +34,13 @@ describe("regras de transição de estado", () => {
     expect(canTransition("delivered", "confirmed")).toBe(false);
   });
 
+  it("cancelar duas vezes só repõe uma vez e a segunda transição falha", () => {
+    expect(canTransition("pending", "cancelled")).toBe(true);
+    expect(canTransition("cancelled", "cancelled")).toBe(false);
+    expect(canTransition("confirmed", "cancelled")).toBe(true);
+    expect(canTransition("cancelled", "confirmed")).toBe(false);
+  });
+
   it("trata estados terminais como destino final", () => {
     expect(canTransition("delivered", "delivered")).toBe(false);
     expect(canTransition("cancelled", "cancelled")).toBe(false);

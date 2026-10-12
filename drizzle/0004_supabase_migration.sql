@@ -199,9 +199,30 @@ using (
   or public.is_admin()
 )
 with check (
-  id = auth.uid()
-  or public.is_admin()
+  public.is_admin()
+  or (id = auth.uid() and role = (select role from public.profiles where id = auth.uid()))
 );
+
+create or replace function public.prevent_profile_role_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if old.role is distinct from new.role and not public.is_admin() then
+    raise exception 'A role do perfil não pode ser alterada diretamente.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_role_guard on profiles;
+create trigger profiles_role_guard
+before update on profiles
+for each row
+when (old.role is distinct from new.role)
+execute procedure public.prevent_profile_role_change();
 
 
 drop policy if exists products_public_read on inventory_products;
@@ -245,14 +266,6 @@ using (
 
 
 drop policy if exists orders_own_insert on orders;
-
-create policy orders_own_insert
-on orders
-for insert
-with check (
-  user_id = auth.uid()
-  or user_id is null
-);
 
 
 drop policy if exists orders_admin_update on orders;
