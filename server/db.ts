@@ -1,8 +1,13 @@
 import postgres from "postgres";
-import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { favorites, inventoryProducts, orderItems, orders, profiles, type InventoryProduct, type Profile } from "../drizzle/schema";
+import { favorites, inventoryProducts, orderItems, orders, profiles, type InventoryProduct, type Order, type OrderItem, type OrderStatus, type Profile } from "../drizzle/schema";
 import { aggregateRequestedQuantities } from "./inventoryUtils";
+import { canTransition } from "./orderRules";
+
+type Db = NonNullable<ReturnType<typeof getDb>>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type AnyQuery = Db | Tx;
 
 let _db: ReturnType<typeof drizzle> | null = null;
 let _connectionError: Error | null = null;
@@ -121,6 +126,13 @@ export async function createOrderWithInventory(userId: string | null, input: Ord
   }
 
   return db.transaction(async tx => {
+    if (idempotencyKey) {
+      const existing = (await tx.select().from(orders).where(eq(orders.idempotencyKey, idempotencyKey.toLowerCase())).limit(1))[0];
+      if (existing) {
+        return { orderId: existing.id, orderNumber: existing.orderNumber, subtotal: existing.subtotal, shippingFee: existing.shippingFee, total: existing.total, newlyLowStock: [] };
+      }
+    }
+
     const externalIds = requested.map(item => item.externalId);
     const products = await tx.select().from(inventoryProducts).where(and(inArray(inventoryProducts.externalId, externalIds), eq(inventoryProducts.active, true)));
     if (products.length !== externalIds.length) throw new Error("Uma ou mais peças já não estão disponíveis.");
@@ -136,10 +148,94 @@ export async function createOrderWithInventory(userId: string | null, input: Ord
     const subtotal = requested.reduce((sum, line) => sum + (byId.get(line.externalId)?.price || 0) * line.quantity, 0);
     const shippingFee = 1800;
     const orderNumber = `AODA-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-    const inserted = await tx.insert(orders).values({ orderNumber, userId, paymentMethod: input.paymentMethod, customerName: input.customerName, customerEmail: input.customerEmail, customerPhone: input.customerPhone, shippingAddress: input.shippingAddress, province: input.province, municipality: input.municipality, subtotal, shippingFee, total: subtotal + shippingFee }).returning({ id: orders.id });
+    const inserted = await tx.insert(orders).values({ orderNumber, userId, idempotencyKey: idempotencyKey?.toLowerCase() || null, paymentMethod: input.paymentMethod, customerName: input.customerName, customerEmail: input.customerEmail, customerPhone: input.customerPhone, shippingAddress: input.shippingAddress, province: input.province, municipality: input.municipality, subtotal, shippingFee, total: subtotal + shippingFee }).returning({ id: orders.id });
     const orderId = inserted[0].id;
     await tx.insert(orderItems).values(input.items.map(line => { const product = byId.get(line.externalId)!; return { orderId, inventoryProductId: product.id, productName: product.name, unitPrice: product.price, quantity: line.quantity, selectedSize: line.selectedSize, selectedColor: line.selectedColor }; }));
     const result = { orderId, orderNumber, subtotal, shippingFee, total: subtotal + shippingFee, newlyLowStock };
     if (idempotencyKey) { idempotencyCache.set(idempotencyKey.toLowerCase(), { ...result, expiresAt: Date.now() + 15 * 60 * 1000 }); }
     return result;
   }); }
+
+function serializeOrder(order: Order, items: OrderItem[]) {
+  return {
+    id: order.id,
+    orderNumber: order.orderNumber,
+    status: order.status,
+    paymentMethod: order.paymentMethod,
+    paymentProofPath: order.paymentProofPath,
+    customerName: order.customerName,
+    customerEmail: order.customerEmail,
+    customerPhone: order.customerPhone,
+    shippingAddress: order.shippingAddress,
+    province: order.province,
+    municipality: order.municipality,
+    subtotal: order.subtotal,
+    shippingFee: order.shippingFee,
+    total: order.total,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+    items: items.map(item => ({ id: item.id, productName: item.productName, unitPrice: item.unitPrice, quantity: item.quantity, selectedSize: item.selectedSize, selectedColor: item.selectedColor })),
+  };
+}
+
+async function loadOrderItems(q: AnyQuery, orderIds: string[]) {
+  const map = new Map<string, OrderItem[]>();
+  if (!orderIds.length) return map;
+  const rows = await q.select().from(orderItems).where(inArray(orderItems.orderId, orderIds));
+  for (const row of rows) {
+    const list = map.get(row.orderId) ?? [];
+    list.push(row);
+    map.set(row.orderId, list);
+  }
+  return map;
+}
+
+export type OrderListInput = { page?: number; limit?: number; status?: OrderStatus };
+
+export async function listOrdersForUser(userId: string) {
+  const db = await requireDb();
+  const rows = await db.select().from(orders).where(eq(orders.userId, userId)).orderBy(desc(orders.createdAt));
+  const items = await loadOrderItems(db, rows.map(order => order.id));
+  return rows.map(order => serializeOrder(order, items.get(order.id) ?? []));
+}
+
+export async function listOrdersForAdmin(input: OrderListInput = {}) {
+  const db = await requireDb();
+  const page = Math.max(1, Math.trunc(input.page ?? 1));
+  const limit = Math.min(100, Math.max(1, Math.trunc(input.limit ?? 30)));
+  const where = input.status ? eq(orders.status, input.status) : undefined;
+  const [rows, counts] = await Promise.all([
+    db.select().from(orders).where(where).orderBy(desc(orders.createdAt)).limit(limit).offset((page - 1) * limit),
+    db.select({ count: sql<number>`count(*)::int` }).from(orders).where(where),
+  ]);
+  const items = await loadOrderItems(db, rows.map(order => order.id));
+  return { orders: rows.map(order => serializeOrder(order, items.get(order.id) ?? [])), total: counts[0]?.count ?? 0, page, limit };
+}
+
+export async function getOrderById(orderId: string): Promise<Order | undefined> {
+  const db = await requireDb();
+  return (await db.select().from(orders).where(eq(orders.id, orderId)).limit(1))[0];
+}
+
+export async function setPaymentProofPath(orderId: string, path: string) {
+  const db = await requireDb();
+  const result = await db.update(orders).set({ paymentProofPath: path, updatedAt: new Date() }).where(eq(orders.id, orderId)).returning({ id: orders.id });
+  if (!result.length) throw new Error("Encomenda não encontrada.");
+}
+
+export async function updateOrderStatus(orderId: string, nextStatus: OrderStatus) {
+  const db = await requireDb();
+  return db.transaction(async tx => {
+    const current = (await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1))[0];
+    if (!current) throw new Error("Encomenda não encontrada.");
+    if (!canTransition(current.status, nextStatus)) throw new Error(`Transição inválida: ${current.status} → ${nextStatus}.`);
+    const items = (await loadOrderItems(tx, [orderId])).get(orderId) ?? [];
+    if (nextStatus === "cancelled") {
+      for (const item of items) {
+        await tx.update(inventoryProducts).set({ stock: sql`${inventoryProducts.stock} + ${item.quantity}`, updatedAt: new Date() }).where(eq(inventoryProducts.id, item.inventoryProductId));
+      }
+    }
+    const updated = (await tx.update(orders).set({ status: nextStatus, updatedAt: new Date() }).where(eq(orders.id, orderId)).returning())[0];
+    return serializeOrder(updated, items);
+  });
+}

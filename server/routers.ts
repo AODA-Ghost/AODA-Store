@@ -1,13 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { createInventoryProduct, createOrderWithInventory, listFavorites, listInventory, listLowStock, setInventoryStock, toggleFavorite, updateInventoryProduct, updateProfile } from "./db";
-import { storagePut } from "./storage";
+import { createInventoryProduct, createOrderWithInventory, getOrderById, listFavorites, listInventory, listLowStock, listOrdersForAdmin, listOrdersForUser, setInventoryStock, setPaymentProofPath, toggleFavorite, updateInventoryProduct, updateOrderStatus, updateProfile } from "./db";
+import { paymentProofSignedUrl, storagePut, storagePutProof } from "./storage";
 import { notifyOwner } from "./_core/notification";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { systemRouter } from "./_core/systemRouter";
+import { canUploadProof, canViewProof } from "./orderRules";
 
 const productInput = z.object({ name: z.string().trim().min(2).max(255), category: z.string().trim().min(2).max(80), image: z.string().trim().min(1), gallery: z.array(z.string().trim().min(1)).max(12), tag: z.string().trim().min(1).max(120), description: z.string().trim().min(2).max(3000), colors: z.array(z.string().trim().min(1).max(80)).min(1).max(20), sizes: z.array(z.string().trim().min(1).max(40)).min(1).max(20), price: z.number().int().min(0).max(100000000), stock: z.number().int().min(0).max(100000), lowStockThreshold: z.number().int().min(0).max(100000).optional() });
-const orderInput = z.object({ paymentMethod: z.enum(["transfer", "cod"]), customerName: z.string().trim().min(3).max(255), customerEmail: z.string().trim().email().max(320), customerPhone: z.string().trim().min(7).max(64), shippingAddress: z.string().trim().min(6).max(1000), province: z.string().trim().min(2).max(120), municipality: z.string().trim().min(2).max(120), idempotencyKey: z.string().trim().min(1).max(128).optional(), items: z.array(z.object({ externalId: z.string().min(1).max(128), quantity: z.number().int().min(1).max(20), selectedSize: z.string().trim().min(1).max(40), selectedColor: z.string().trim().min(1).max(80) })).min(1).max(30) });
+export const orderInput = z.object({ paymentMethod: z.enum(["transfer", "cod"]), customerName: z.string().trim().min(3).max(255), customerEmail: z.string().trim().email().max(320), customerPhone: z.string().trim().min(7).max(64), shippingAddress: z.string().trim().min(6).max(1000), province: z.string().trim().min(2).max(120), municipality: z.string().trim().min(2).max(120), idempotencyKey: z.string().trim().min(1).max(128).optional(), items: z.array(z.object({ externalId: z.string().min(1).max(128), quantity: z.number().int().min(1).max(20), selectedSize: z.string().trim().min(1).max(40), selectedColor: z.string().trim().min(1).max(80) })).min(1).max(30) });
 
 function detectImageMimeType(buffer: Buffer): "image/jpeg" | "image/png" | "image/webp" | null {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
@@ -15,6 +16,25 @@ function detectImageMimeType(buffer: Buffer): "image/jpeg" | "image/png" | "imag
   if (buffer.length >= 12 && buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 && buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50) return "image/webp";
   return null;
 }
+
+type ProofMime = "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
+
+function detectProofMimeType(buffer: Buffer): ProofMime | null {
+  if (buffer.length >= 5 && buffer.subarray(0, 4).toString("latin1") === "%PDF") return "application/pdf";
+  return detectImageMimeType(buffer);
+}
+
+function extensionForMime(mime: ProofMime): string {
+  switch (mime) {
+    case "image/jpeg": return "jpg";
+    case "image/png": return "png";
+    case "image/webp": return "webp";
+    case "application/pdf": return "pdf";
+  }
+}
+
+const proofMimeSchema = z.enum(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+const orderStatusSchema = z.enum(["pending", "confirmed", "shipped", "delivered", "cancelled"]);
 
 export const appRouter = router({
   system: systemRouter,
@@ -163,7 +183,93 @@ export const appRouter = router({
           message: "Não foi possível processar a encomenda. Tente novamente."
         });
       }
-    })
+    }),
+    mine: protectedProcedure.query(async ({ ctx }) => {
+      try {
+        return await listOrdersForUser(ctx.user.id);
+      } catch (error) {
+        console.error("[Orders Mine] Error:", error);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Não foi possível carregar as tuas encomendas. Tente novamente."
+        });
+      }
+    }),
+    list: adminProcedure.input(z.object({
+      page: z.number().int().min(1).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+      status: orderStatusSchema.optional(),
+    })).query(async ({ input }) => {
+      try {
+        return await listOrdersForAdmin({ page: input.page, limit: input.limit, status: input.status });
+      } catch (error) {
+        console.error("[Orders List] Error:", error);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Não foi possível carregar as encomendas. Tente novamente."
+        });
+      }
+    }),
+    updateStatus: adminProcedure.input(z.object({ orderId: z.string().uuid(), status: orderStatusSchema })).mutation(async ({ input }) => {
+      try {
+        return await updateOrderStatus(input.orderId, input.status);
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("Transição inválida")) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+        }
+        console.error("[Update Order Status] Error:", error);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Não foi possível atualizar o estado da encomenda."
+        });
+      }
+    }),
+    uploadProof: publicProcedure.input(z.object({
+      orderId: z.string().uuid(),
+      customerEmail: z.string().trim().email().max(320),
+      mimeType: proofMimeSchema,
+      fileName: z.string().min(1).max(255),
+      base64: z.string().min(1),
+    })).mutation(async ({ ctx, input }) => {
+      const data = Buffer.from(input.base64, "base64");
+      if (!data.length) throw new TRPCError({ code: "BAD_REQUEST", message: "O ficheiro está vazio." });
+      if (data.length > 5 * 1024 * 1024) throw new TRPCError({ code: "BAD_REQUEST", message: "O comprovativo pode ter, no máximo, 5 MB." });
+      const actualType = detectProofMimeType(data);
+      if (actualType !== input.mimeType) throw new TRPCError({ code: "BAD_REQUEST", message: "O ficheiro não é um comprovativo válido (JPG, PNG, WebP ou PDF)." });
+
+      const order = await getOrderById(input.orderId);
+      if (!order) throw new TRPCError({ code: "NOT_FOUND", message: "Encomenda não encontrada." });
+      if (!canUploadProof(order, ctx.user, input.customerEmail)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Esta encomenda já não aceita comprovativos." });
+      }
+
+      const safeBaseName = input.fileName.replace(/[^a-zA-Z0-9._-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") || "comprovativo";
+      const key = `orders/${order.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safeBaseName.slice(0, 60)}.${extensionForMime(input.mimeType)}`;
+      try {
+        await storagePutProof(key, data, input.mimeType);
+      } catch (error) {
+        console.error("[Upload Proof] Error:", error);
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar o comprovativo. Tente novamente." });
+      }
+      try {
+        await setPaymentProofPath(order.id, key);
+      } catch (error) {
+        console.error("[Upload Proof] Persist error:", error);
+      }
+      return { ok: true, path: key };
+    }),
+    getProofUrl: protectedProcedure.input(z.object({ orderId: z.string().uuid() })).query(async ({ ctx, input }) => {
+      const order = await getOrderById(input.orderId);
+      if (!order) throw new TRPCError({ code: "NOT_FOUND", message: "Encomenda não encontrada." });
+      if (!canViewProof(order, ctx.user)) throw new TRPCError({ code: "FORBIDDEN", message: "Sem permissão para ver este comprovativo." });
+      if (!order.paymentProofPath) return null;
+      try {
+        return await paymentProofSignedUrl(order.paymentProofPath, 3600);
+      } catch (error) {
+        console.error("[Proof URL] Error:", error);
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível gerar o link do comprovativo." });
+      }
+    }),
   })
 });
 

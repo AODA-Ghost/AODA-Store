@@ -19,4 +19,5 @@ export type Profile = typeof profiles.$inferSelect;
 export type User = Profile;
 export type InventoryProduct = typeof inventoryProducts.$inferSelect;
 export type Order = typeof orders.$inferSelect;
+export type OrderStatus = Order["status"];
 export type OrderItem = typeof orderItems.$inferSelect;
