@@ -27,7 +27,6 @@ export function shouldSkipRateLimitRequest(req: RequestLike) {
   if (path.startsWith("/node_modules/")) return true;
   if (path.startsWith("/assets/")) return true;
   if (path.startsWith("/public/")) return true;
-  if (path.startsWith("/manus-storage/")) return true;
   if (path === "/favicon.ico" || path === "/manifest.json") return true;
 
   return false;
