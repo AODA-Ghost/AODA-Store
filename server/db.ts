@@ -115,7 +115,7 @@ export async function listFavorites(userId: string) { const db = await requireDb
 export async function toggleFavorite(userId: string, externalId: string) { const db = await requireDb(); const product = (await db.select({ id: inventoryProducts.id }).from(inventoryProducts).where(eq(inventoryProducts.externalId, externalId)).limit(1))[0]; if (!product) throw new Error("Produto não encontrado."); const existing = (await db.select({ id: favorites.id }).from(favorites).where(and(eq(favorites.userId, userId), eq(favorites.productId, product.id))).limit(1))[0]; if (existing) await db.delete(favorites).where(eq(favorites.id, existing.id)); else await db.insert(favorites).values({ userId, productId: product.id }); return listFavorites(userId); }
 export type OrderRequest = { paymentMethod: "transfer" | "cod"; customerName: string; customerEmail: string; customerPhone: string; shippingAddress: string; province: string; municipality: string; idempotencyKey?: string; items: { externalId: string; quantity: number; selectedSize: string; selectedColor: string }[] };
 
-const idempotencyCache = new Map<string, { orderId: string; orderNumber: string; subtotal: number; shippingFee: number; total: number; newlyLowStock: { name: string; stock: number }[]; expiresAt: number }>();
+const idempotencyCache = new Map<string, { orderId: string; orderNumber: string; subtotal: number; shippingFee: number; total: number; newlyLowStock: { name: string; stock: number }[]; inserted: boolean; expiresAt: number }>();
 
 export async function createOrderWithInventory(userId: string | null, input: OrderRequest) { await ensureInventorySeed(); const db = await requireDb(); const requested = aggregateRequestedQuantities(input.items); if (!requested.length) throw new Error("A encomenda não contém produtos.");
   const idempotencyKey = input.idempotencyKey?.trim();
@@ -130,7 +130,7 @@ export async function createOrderWithInventory(userId: string | null, input: Ord
     if (idempotencyKey) {
       const existing = (await tx.select().from(orders).where(eq(orders.idempotencyKey, idempotencyKey.toLowerCase())).limit(1))[0];
       if (existing) {
-        return { orderId: existing.id, orderNumber: existing.orderNumber, subtotal: existing.subtotal, shippingFee: existing.shippingFee, total: existing.total, newlyLowStock: [] };
+        return { orderId: existing.id, orderNumber: existing.orderNumber, subtotal: existing.subtotal, shippingFee: existing.shippingFee, total: existing.total, newlyLowStock: [], inserted: false };
       }
     }
 
@@ -152,8 +152,8 @@ export async function createOrderWithInventory(userId: string | null, input: Ord
     const inserted = await tx.insert(orders).values({ orderNumber, userId, idempotencyKey: idempotencyKey?.toLowerCase() || null, paymentMethod: input.paymentMethod, customerName: input.customerName, customerEmail: input.customerEmail, customerPhone: input.customerPhone, shippingAddress: input.shippingAddress, province: input.province, municipality: input.municipality, subtotal, shippingFee, total: subtotal + shippingFee }).returning({ id: orders.id });
     const orderId = inserted[0].id;
     await tx.insert(orderItems).values(input.items.map(line => { const product = byId.get(line.externalId)!; return { orderId, inventoryProductId: product.id, productName: product.name, unitPrice: product.price, quantity: line.quantity, selectedSize: line.selectedSize, selectedColor: line.selectedColor }; }));
-    const result = { orderId, orderNumber, subtotal, shippingFee, total: subtotal + shippingFee, newlyLowStock };
-    if (idempotencyKey) { idempotencyCache.set(idempotencyKey.toLowerCase(), { ...result, expiresAt: Date.now() + 15 * 60 * 1000 }); }
+    const result = { orderId, orderNumber, subtotal, shippingFee, total: subtotal + shippingFee, newlyLowStock, inserted: true };
+    if (idempotencyKey) { idempotencyCache.set(idempotencyKey.toLowerCase(), { ...result, inserted: false, expiresAt: Date.now() + 15 * 60 * 1000 }); }
     return result;
   }); }
 

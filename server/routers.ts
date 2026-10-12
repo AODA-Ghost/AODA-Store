@@ -165,14 +165,24 @@ export const appRouter = router({
     create: publicProcedure.input(orderInput).mutation(async ({ ctx, input }) => {
       try {
         const order = await createOrderWithInventory(ctx.user?.id || null, input);
-        if (order.newlyLowStock.length) {
+        if (order.inserted) {
           try {
             await notifyOwner({
-              title: "AODA / alerta de stock baixo",
-              content: `${order.newlyLowStock.map(item => `${item.name}: ${item.stock} un.`).join(" · ")} após a encomenda ${order.orderNumber}.`
+              title: "AODA / nova encomenda",
+              content: `${order.orderNumber} · ${input.customerName} · ${new Intl.NumberFormat("pt-AO").format(order.total)} Kz · ${input.paymentMethod === "transfer" ? "transferência (comprovativo por rever)" : "pagamento na entrega"}.`
             });
           } catch (error) {
-            console.warn("[Inventory] Owner notification unavailable:", error);
+            console.warn("[Orders] Owner notification unavailable:", error);
+          }
+          if (order.newlyLowStock.length) {
+            try {
+              await notifyOwner({
+                title: "AODA / alerta de stock baixo",
+                content: `${order.newlyLowStock.map(item => `${item.name}: ${item.stock} un.`).join(" · ")} após a encomenda ${order.orderNumber}.`
+              });
+            } catch (error) {
+              console.warn("[Inventory] Owner notification unavailable:", error);
+            }
           }
         }
         return order;
@@ -255,6 +265,14 @@ export const appRouter = router({
         await setPaymentProofPath(order.id, key);
       } catch (error) {
         console.error("[Upload Proof] Persist error:", error);
+      }
+      try {
+        await notifyOwner({
+          title: "AODA / comprovativo recebido",
+          content: `${order.orderNumber} · ${order.customerName} · comprovativo para rever.`
+        });
+      } catch (error) {
+        console.warn("[Orders] Owner notification unavailable:", error);
       }
       return { ok: true, path: key };
     }),
