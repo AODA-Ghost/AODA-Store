@@ -6,7 +6,12 @@ import dotenv from "dotenv";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const localEnvPath = path.resolve(__dirname, "../../.env.local");
+const localEnvCandidates = [
+  path.resolve(process.cwd(), ".env.local"),
+  path.resolve(__dirname, "../../.env.local"),
+  path.resolve(__dirname, "../.env.local"),
+];
+const localEnvPath = localEnvCandidates.find((candidate) => fs.existsSync(candidate)) ?? path.resolve(process.cwd(), ".env.local");
 
 export function loadLocalEnv(filePath = localEnvPath) {
   if (!fs.existsSync(filePath)) {
@@ -21,9 +26,9 @@ loadLocalEnv();
 dotenv.config();
 
 export const DEFAULT_ALLOWED_ORIGINS = [
-  "http://localhost:3000",
+  "http://localhost:3001",
   "http://localhost:5173",
-  "http://127.0.0.1:3000",
+  "http://127.0.0.1:3001",
   "http://127.0.0.1:5173",
 ];
 
@@ -52,7 +57,7 @@ export function assertEnv(value: string | undefined, name: string): string {
 export function validateServerEnvironment(env: Record<string, string | undefined> = process.env) {
   const normalized = {
     NODE_ENV: env.NODE_ENV ?? "development",
-    PORT: env.PORT ?? "3000",
+    PORT: env.PORT ?? "3001",
     DATABASE_URL: env.DATABASE_URL?.trim() || undefined,
     SUPABASE_URL: env.SUPABASE_URL?.trim() || env.VITE_SUPABASE_URL?.trim() || undefined,
     SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY?.trim() || env.VITE_SUPABASE_ANON_KEY?.trim() || undefined,
@@ -66,6 +71,7 @@ export function validateServerEnvironment(env: Record<string, string | undefined
     TWILIO_CONTENT_SID_LOW_STOCK: env.TWILIO_CONTENT_SID_LOW_STOCK?.trim() || undefined,
     TWILIO_CONTENT_SID_PROOF: env.TWILIO_CONTENT_SID_PROOF?.trim() || undefined,
     RATE_LIMIT_PER_MINUTE: env.RATE_LIMIT_PER_MINUTE ?? "500",
+    TRUST_PROXY: env.TRUST_PROXY ?? "1",
     CORS_ALLOWED_ORIGINS: getAllowedOrigins(env.CORS_ALLOWED_ORIGINS),
   };
 

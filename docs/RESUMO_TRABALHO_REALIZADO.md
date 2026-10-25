@@ -208,7 +208,7 @@ pnpm dev                      # ✅ Vai mostrar
 ```bash
 cd /home/erenkruger/Dark/AODA-Store
 pnpm dev
-# Vai mostrar: 🚀 Server running on http://localhost:3000/
+# Vai mostrar: 🚀 Server running on http://localhost:3001/
 ```
 
 ### Depois (Supabase)
@@ -220,7 +220,7 @@ pnpm dev
 ### Depois Disso (Testes)
 ```bash
 # Testar autenticação
-curl -X POST http://localhost:3000/api/trpc/auth.me
+curl -X POST http://localhost:3001/api/trpc/auth.me
 
 # Testar favoritos
 # Testar carrinho

@@ -10,15 +10,14 @@ import { aodaAsset } from "@/lib/assets";
 import { RemoteImage } from "@/components/RemoteImage";
 import { toast } from "sonner";
 
-const nav = [[LayoutDashboard, "Visão geral"], [Box, "Produtos"], [Shapes, "Categorias"], [Tag, "Marcas"], [ShoppingBag, "Encomendas"], [UsersRound, "Clientes"], [Settings, "Definições"]] as const;
-const categories: ProductCategory[] = ["T-shirts", "Casacos", "Acessórios", "Objetos", "Edições"];
+const nav = [[LayoutDashboard, "Visão geral"], [Box, "Produtos"], [Shapes, "Categorias"], [ShoppingBag, "Encomendas"]] as const;
 
 export default function Admin() {
-  const { user, loading, isAuthenticated } = useAuth();
+  const { user, loading, isAuthenticated, logout } = useAuth();
   if (loading) return <AdminAccess title="A preparar o estúdio." message="Estamos a confirmar o teu perfil AODA." />;
   if (!isAuthenticated) return <Redirect to="/login" />;
   if (user?.role !== "admin") return <AdminAccess title="Este é um perfil Cliente." message="O teu perfil pode guardar peças e comprar. A gestão do catálogo está reservada ao administrador." />;
-  return <AdminWorkspace />;
+  return <AdminWorkspace logout={logout} />;
 }
 
 const ORDER_STATUSES = ["pending", "confirmed", "shipped", "delivered", "cancelled"] as const;
@@ -29,15 +28,31 @@ const STATUS_FILTERS: { value: OrderStatus | null; label: string }[] = [{ value:
 type AdminOrder = { id: string; orderNumber: string; status: OrderStatus; paymentMethod: "transfer" | "cod"; paymentProofPath: string | null; customerName: string; customerEmail: string; customerPhone: string; shippingAddress: string; province: string; municipality: string; subtotal: number; shippingFee: number; total: number; createdAt: Date; items: { id: string; productName: string; unitPrice: number; quantity: number; selectedSize: string; selectedColor: string }[] };
 
 function AdminAccess({ title, message }: { title: string; message: string }) {
-  return <div className="admin-access"><div><LockKeyhole size={30} /><p className="eyebrow dark"><span /> AODA / acesso protegido</p><h1>{title}</h1><p>{message}</p><div><Link href="/account" className="button button-dark">Ir para a minha conta <ChevronRight size={17} /></Link><Link href="/shop" className="text-link">Explorar a coleção</Link></div></div></div>;
+  return <div className="admin-access"><div><LockKeyhole size={30} /><p className="eyebrow dark"><span /> AODA / acesso protegido</p><h1>{title}</h1><p>{message}</p><p style={{ marginTop: "0.5rem", opacity: 0.8 }}>O acesso de gestão é atribuído no Supabase através do perfil em <strong>public.profiles</strong>, com <strong>role = 'admin'</strong>. Se o teu email ainda não tiver essa role, o estúdio continua bloqueado até a conta ser promovida.</p><div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><Link href="/account" className="button button-dark">Ir para a minha conta <ChevronRight size={17} /></Link><button type="button" className="button button-ghost" onClick={() => { void (async () => { try { const { supabase } = await import("@/lib/supabase"); await supabase?.auth.signOut(); window.location.href = "/login"; } catch { window.location.href = "/login"; } })(); }}>Sair</button><Link href="/shop" className="text-link">Explorar a coleção</Link></div></div></div>;
 }
 
-function AdminWorkspace() {
+function AdminWorkspace({ logout }: { logout: () => Promise<void> }) {
   const [tab, setTab] = useState("Visão geral");
   const [category, setCategory] = useState<ProductCategory>("T-shirts");
   const [added, setAdded] = useState(false);
-  const { products } = useCatalog();
-  return <div className="admin-shell"><aside className="admin-sidebar"><div className="admin-logo"><img src={aodaAsset("favicon")} alt="" /> <span>AODA<br /><em>Estúdio</em></span></div><p className="admin-caption">Gestão de coleção</p><nav>{nav.map(([Icon, label]) => <button key={label} onClick={() => setTab(label)} className={tab === label ? "active" : ""}><Icon size={18} />{label}</button>)}</nav><div className="admin-owner"><div>AD</div><span>Administrador AODA<small>Gestão autorizada</small></span></div></aside><main className="admin-main"><header className="admin-top"><div><p className="eyebrow dark"><span /> Estúdio AODA / administrador</p><h1>{tab}</h1></div><div><button className="admin-search"><Search size={17} /> Procurar</button><button className="button button-dark" onClick={() => setTab("Produtos")}><PackagePlus size={17} /> Nova peça</button></div></header>{tab === "Visão geral" ? <Dashboard setTab={setTab} products={products} /> : tab === "Produtos" ? <Products category={category} setCategory={setCategory} products={products} /> : tab === "Encomendas" ? <Orders /> : <Workspace label={tab} added={added} setAdded={setAdded} />}</main></div>;
+  const [searchTerm, setSearchTerm] = useState("");
+  const [showSearch, setShowSearch] = useState(false);
+  const { products, categories } = useCatalog();
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+      window.location.href = "/login";
+    } catch {
+      toast.error("Não foi possível sair da conta.");
+    }
+  };
+
+  const visibleProducts = searchTerm.trim()
+    ? products.filter((product) => product.name.toLowerCase().includes(searchTerm.trim().toLowerCase()) || product.category.toLowerCase().includes(searchTerm.trim().toLowerCase()))
+    : products;
+
+  return <div className="admin-shell"><aside className="admin-sidebar"><div className="admin-logo"><img src={aodaAsset("favicon")} alt="" /> <span>AODA<br /><em>Estúdio</em></span></div><p className="admin-caption">Gestão de coleção</p><nav>{nav.map(([Icon, label]) => <button key={label} onClick={() => setTab(label)} className={tab === label ? "active" : ""}><Icon size={18} />{label}</button>)}</nav><div className="admin-owner"><div>AD</div><span>Administrador AODA<small>Gestão autorizada</small></span></div></aside><main className="admin-main"><header className="admin-top"><div><p className="eyebrow dark"><span /> Estúdio AODA / administrador</p><h1>{tab}</h1></div><div style={{ display: "flex", alignItems: "center", gap: 12 }}><div style={{ display: showSearch ? "flex" : "none", alignItems: "center", gap: 8 }}><input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Procurar peças ou categorias" style={{ minWidth: 220, padding: "0.7rem 0.9rem", borderRadius: 999, border: "1px solid rgba(15, 23, 42, 0.12)" }} /></div><button className="admin-search" onClick={() => { setShowSearch((current) => !current); if (!showSearch) setSearchTerm(""); }}><Search size={17} /> Procurar</button><button className="button button-dark" onClick={() => setTab("Produtos")}><PackagePlus size={17} /> Nova peça</button><button type="button" className="button button-ghost" onClick={handleLogout}>Sair</button></div></header>{tab === "Visão geral" ? <Dashboard setTab={setTab} products={visibleProducts} /> : tab === "Produtos" ? <Products category={category} setCategory={setCategory} products={visibleProducts} categories={categories} /> : tab === "Categorias" ? <CategoryManager currentCategory={category} setCategory={setCategory} /> : tab === "Encomendas" ? <Orders /> : <Workspace label={tab} added={added} setAdded={setAdded} />}</main></div>;
 }
 
 function Dashboard({ setTab, products }: { setTab: (tab: string) => void; products: Product[] }) {
@@ -51,13 +66,14 @@ function Dashboard({ setTab, products }: { setTab: (tab: string) => void; produc
 
 function Metric({ icon, label, value, note }: { icon: React.ReactNode; label: string; value: string; note: string }) { return <article className="metric"><div>{icon}</div><p>{label}</p><strong>{value}</strong><span>{note}</span></article>; }
 
-function Products({ category, setCategory, products }: { category: ProductCategory; setCategory: (category: ProductCategory) => void; products: Product[] }) {
-  const { addProduct, updateProduct, uploadProductImage } = useCatalog();
+function Products({ category, setCategory, products, categories }: { category: ProductCategory; setCategory: (category: ProductCategory) => void; products: Product[]; categories: { name: string; description: string; image: string }[] }) {
+  const { addProduct, updateProduct, uploadProductImage, addCategory } = useCatalog();
   const blank = { name: "", price: "", stock: "", brand: "AODA", description: "", sizes: "", colors: "" };
   const [form, setForm] = useState(blank);
   const [editing, setEditing] = useState<Product | null>(null);
   const [images, setImages] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
 
   const selectImages = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files || []);
@@ -77,6 +93,24 @@ function Products({ category, setCategory, products }: { category: ProductCatego
   };
 
   const reset = () => { setForm(blank); setEditing(null); setImages([]); };
+
+  const createCategory = async () => {
+    const value = newCategoryName.trim();
+    if (!value) {
+      toast.error("Escreve um nome para a categoria.");
+      return;
+    }
+
+    try {
+      const result = await addCategory({ name: value });
+      setCategory(result.category.name);
+      setNewCategoryName("");
+      toast.success(result.storedRemotely ? `Categoria “${result.category.name}” criada no Supabase.` : `Supabase indisponível. Categoria “${result.category.name}” guardada localmente como fallback.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível criar a categoria.");
+    }
+  };
+
   const save = async () => {
     if (!form.name || Number(form.price) < 0 || Number(form.stock) < 0) { toast.error("Indica nome, preço e stock válidos."); return; }
     try {
@@ -108,7 +142,39 @@ function Products({ category, setCategory, products }: { category: ProductCatego
   };
   const categoryProducts = products.filter((product) => product.category === category);
 
-  return <section className="admin-products"><div className="product-form-card"><p className="panel-title">{editing ? "Editar peça" : "Criar uma peça"}</p><h2>{editing ? editing.name : "Nova entrada de coleção"}</h2><p>{editing ? "Atualiza os detalhes editoriais, comerciais e visuais desta peça." : "Carrega imagens diretamente para a galeria do produto e publica a nova entrada."}</p><div className="form-grid"><label>Nome da peça<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Ex.: T-shirt Bantu" /></label><label>Categoria<select value={category} onChange={(event) => setCategory(event.target.value as ProductCategory)}>{categories.map((item) => <option key={item}>{item}</option>)}</select></label><label>Preço em Kz<input value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} inputMode="numeric" placeholder="Ex.: 20000" /></label><label>Stock disponível<input value={form.stock} onChange={(event) => setForm({ ...form, stock: event.target.value })} inputMode="numeric" placeholder="Ex.: 12" /></label><label>Etiqueta<input value={form.brand} onChange={(event) => setForm({ ...form, brand: event.target.value })} placeholder="Ex.: Nova peça" /></label><label>Tamanhos<input value={form.sizes} onChange={(event) => setForm({ ...form, sizes: event.target.value })} placeholder="Ex.: S, M, L, XL" /><small>Separar por vírgulas.</small></label><label>Cores<input value={form.colors} onChange={(event) => setForm({ ...form, colors: event.target.value })} placeholder="Ex.: Carvão, Marfim" /><small>Separar por vírgulas.</small></label><label className="wide">Descrição<textarea value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Material, corte, edição, história da peça…" /></label><label className="wide image-upload-field"><span>Galeria de imagens</span><input type="file" accept="image/*" multiple onChange={selectImages} disabled={uploading} /><div className="upload-dropzone">{uploading ? <><Loader2 className="animate-spin" size={19} /> A enviar imagens…</> : <><ImagePlus size={19} /> Escolher imagens <small>JPG, PNG ou WebP · até 10 MB cada</small></>}</div></label>{images.length > 0 && <div className="image-previews wide">{images.map((image) => <div key={image}><RemoteImage src={image} alt="Pré-visualização da galeria" /><button type="button" onClick={() => setImages((current) => current.filter((item) => item !== image))} aria-label="Remover imagem"><X size={15} /></button></div>)}</div>}</div><div className="admin-form-actions"><button type="button" onClick={save} disabled={uploading} className="button button-teal">{editing ? "Guardar alterações" : "Guardar peça"} <ChevronRight size={17} /></button>{editing && <button type="button" className="button button-outline" onClick={reset}>Cancelar edição</button>}</div></div><div className="admin-panel product-list"><div className="panel-header"><div><p className="panel-title">Coleção</p><h2>{category}</h2></div><span>{categoryProducts.length} peças</span></div>{categoryProducts.map((product) => <article key={product.id}><RemoteImage src={product.image} alt="" /><div><strong>{product.name}</strong><small>{product.tag} · {product.colors.join(", ")} · {product.sizes.join(", ")} · Stock: {product.stock ?? 0}</small></div><span>{formatKz(product.price)}</span><button onClick={() => edit(product)}>Editar</button></article>)}</div></section>;
+  return <section className="admin-products"><div className="product-form-card"><p className="panel-title">{editing ? "Editar peça" : "Criar uma peça"}</p><h2>{editing ? editing.name : "Nova entrada de coleção"}</h2><p>{editing ? "Atualiza os detalhes editoriais, comerciais e visuais desta peça." : "Carrega imagens diretamente para a galeria do produto e publica a nova entrada."}</p><div className="form-grid"><label>Nome da peça<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Ex.: T-shirt Bantu" /></label><label>Categoria<select value={category} onChange={(event) => setCategory(event.target.value as ProductCategory)}>{categories.map((item) => <option key={item.name}>{item.name}</option>)}</select></label><div className="wide"><label>Nova categoria<input value={newCategoryName} onChange={(event) => setNewCategoryName(event.target.value)} placeholder="Ex.: Casa & Objetos" /></label><button type="button" className="button button-outline" onClick={createCategory}>Adicionar categoria</button></div><label>Preço em Kz<input value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} inputMode="numeric" placeholder="Ex.: 20000" /></label><label>Stock disponível<input value={form.stock} onChange={(event) => setForm({ ...form, stock: event.target.value })} inputMode="numeric" placeholder="Ex.: 12" /></label><label>Etiqueta<input value={form.brand} onChange={(event) => setForm({ ...form, brand: event.target.value })} placeholder="Ex.: Nova peça" /></label><label>Tamanhos<input value={form.sizes} onChange={(event) => setForm({ ...form, sizes: event.target.value })} placeholder="Ex.: S, M, L, XL" /><small>Separar por vírgulas.</small></label><label>Cores<input value={form.colors} onChange={(event) => setForm({ ...form, colors: event.target.value })} placeholder="Ex.: Carvão, Marfim" /><small>Separar por vírgulas.</small></label><label className="wide">Descrição<textarea value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Material, corte, edição, história da peça…" /></label><label className="wide image-upload-field"><span>Galeria de imagens</span><input type="file" accept="image/*" multiple onChange={selectImages} disabled={uploading} /><div className="upload-dropzone">{uploading ? <><Loader2 className="animate-spin" size={19} /> A enviar imagens…</> : <><ImagePlus size={19} /> Escolher imagens <small>JPG, PNG ou WebP · até 10 MB cada</small></>}</div></label>{images.length > 0 && <div className="image-previews wide">{images.map((image) => <div key={image}><RemoteImage src={image} alt="Pré-visualização da galeria" /><button type="button" onClick={() => setImages((current) => current.filter((item) => item !== image))} aria-label="Remover imagem"><X size={15} /></button></div>)}</div>}</div><div className="admin-form-actions"><button type="button" onClick={save} disabled={uploading} className="button button-teal">{editing ? "Guardar alterações" : "Guardar peça"} <ChevronRight size={17} /></button>{editing && <button type="button" className="button button-outline" onClick={reset}>Cancelar edição</button>}</div></div><div className="admin-panel product-list"><div className="panel-header"><div><p className="panel-title">Coleção</p><h2>{category}</h2></div><span>{categoryProducts.length} peças</span></div>{categoryProducts.map((product) => <article key={product.id}><RemoteImage src={product.image} alt="" /><div><strong>{product.name}</strong><small>{product.tag} · {product.colors.join(", ")} · {product.sizes.join(", ")} · Stock: {product.stock ?? 0}</small></div><span>{formatKz(product.price)}</span><button onClick={() => edit(product)}>Editar</button></article>)}</div></section>;
+}
+
+function CategoryManager({ currentCategory, setCategory }: { currentCategory: ProductCategory; setCategory: (category: ProductCategory) => void }) {
+  const { categories, addCategory } = useCatalog();
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [image, setImage] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const add = async () => {
+    const normalized = name.trim();
+    if (!normalized) {
+      toast.error("Escreve um nome para a categoria.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const result = await addCategory({ name: normalized, description, image });
+      setCategory(result.category.name);
+      setName("");
+      setDescription("");
+      setImage("");
+      toast.success(result.storedRemotely ? `Categoria “${result.category.name}” criada no Supabase.` : `Supabase indisponível. Categoria “${result.category.name}” guardada localmente como fallback.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível criar a categoria.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <section className="admin-panel"><p className="panel-title">Categorias</p><h2>Gestão de seções da coleção</h2><div className="form-grid"><label className="wide">Nova categoria<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex.: Casa & Objetos" /></label><label className="wide">Descrição<input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Uma frase curta sobre esta categoria" /></label><label className="wide">Imagem (URL)<input value={image} onChange={(event) => setImage(event.target.value)} placeholder="/assets/... ou https://..." /></label></div><div className="admin-form-actions"><button type="button" className="button button-dark" onClick={add} disabled={saving}>{saving ? "A guardar…" : "Criar categoria"}</button></div><div className="stock-alert-list">{categories.map((category) => <article key={category.name}><div><strong>{category.name}</strong><small>{category.description}</small></div><RemoteImage src={category.image} alt="" /><button type="button" className={currentCategory === category.name ? "button button-teal" : "button button-outline"} onClick={() => setCategory(category.name)}>{currentCategory === category.name ? "Selecionada" : "Usar"}</button></article>)}</div></section>;
 }
 
 function Orders() {
@@ -124,6 +190,7 @@ function Orders() {
 function OrderDetail({ order, onUpdated }: { order: AdminOrder; onUpdated: () => void }) {
   const { data: proofUrl } = trpc.orders.getProofUrl.useQuery({ orderId: order.id }, { enabled: !!order.paymentProofPath });
   const updateStatus = trpc.orders.updateStatus.useMutation();
+  const utils = trpc.useUtils();
   const [busy, setBusy] = useState(false);
   const nextActions = ORDER_STATUS_TRANSITIONS[order.status];
 
@@ -131,6 +198,7 @@ function OrderDetail({ order, onUpdated }: { order: AdminOrder; onUpdated: () =>
     setBusy(true);
     try {
       const updated = await updateStatus.mutateAsync({ orderId: order.id, status: next });
+      await Promise.all([utils.orders.list.invalidate(), utils.orders.stats.invalidate(), utils.inventory.list.invalidate(), utils.orders.getProofUrl.invalidate()]);
       toast.success(`${updated.orderNumber} passou para “${ORDER_STATUS_LABEL[updated.status]}”.`);
       onUpdated();
     } catch (error) {

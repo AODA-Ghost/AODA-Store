@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { createInventoryProduct, createOrderWithInventory, getOrderById, getOrderStats, listFavorites, listInventory, listLowStock, listOrdersForAdmin, listOrdersForUser, setInventoryStock, setPaymentProofPath, toggleFavorite, updateInventoryProduct, updateOrderStatus, updateProfile } from "./db";
+import { createCategory, createInventoryProduct, createOrderWithInventory, getOrderById, getOrderStats, listCategories, listFavorites, listInventory, listLowStock, listOrdersForAdmin, listOrdersForUser, setInventoryStock, setPaymentProofPath, toggleFavorite, updateCategory, updateInventoryProduct, updateOrderStatus, updateProfile } from "./db";
 import { deletePaymentProof, paymentProofSignedUrl, storagePut, storagePutProof } from "./storage";
 import { notifyOwner } from "./_core/notification";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
@@ -8,6 +8,13 @@ import { systemRouter } from "./_core/systemRouter";
 import { canUploadProof, canViewProof } from "./orderRules";
 
 const productInput = z.object({ name: z.string().trim().min(2).max(255), category: z.string().trim().min(2).max(80), image: z.string().trim().min(1), gallery: z.array(z.string().trim().min(1)).max(12), tag: z.string().trim().min(1).max(120), description: z.string().trim().min(2).max(3000), colors: z.array(z.string().trim().min(1).max(80)).min(1).max(20), sizes: z.array(z.string().trim().min(1).max(40)).min(1).max(20), price: z.number().int().min(0).max(100000000), stock: z.number().int().min(0).max(100000), lowStockThreshold: z.number().int().min(0).max(100000).optional() });
+const categoryInput = z.object({ name: z.string().trim().min(2).max(80), description: z.string().trim().max(1000).optional(), image: z.string().trim().max(2048).optional(), active: z.boolean().optional() });
+const categoryUpdateInput = z.object({ id: z.string().uuid(), name: z.string().trim().min(2).max(80).optional(), description: z.string().trim().max(1000).optional(), image: z.string().trim().max(2048).optional(), active: z.boolean().optional() });
+function categoryError(error: unknown): TRPCError {
+  if (error instanceof Error && error.message.startsWith("Já existe uma categoria")) return new TRPCError({ code: "CONFLICT", message: error.message });
+  if (error instanceof Error && error.message.startsWith("Categoria não encontrada")) return new TRPCError({ code: "NOT_FOUND", message: error.message });
+  return new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar a categoria. Tente novamente." });
+}
 export const orderInput = z.object({ paymentMethod: z.enum(["transfer", "cod"]), customerName: z.string().trim().min(3).max(255), customerEmail: z.string().trim().email().max(320), customerPhone: z.string().trim().min(7).max(64), shippingAddress: z.string().trim().min(6).max(1000), province: z.string().trim().min(2).max(120), municipality: z.string().trim().min(2).max(120), idempotencyKey: z.string().trim().min(1).max(128).optional(), items: z.array(z.object({ externalId: z.string().min(1).max(128), quantity: z.number().int().min(1).max(20), selectedSize: z.string().trim().min(1).max(40), selectedColor: z.string().trim().min(1).max(80) })).min(1).max(30) });
 
 function detectImageMimeType(buffer: Buffer): "image/jpeg" | "image/png" | "image/webp" | null {
@@ -84,6 +91,40 @@ export const appRouter = router({
         });
       }
     })
+  }),
+  categories: router({
+    list: publicProcedure.query(async () => {
+      try {
+        return await listCategories();
+      } catch (error) {
+        console.error("[Categories List] Error:", error);
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Categorias indisponíveis temporariamente." });
+      }
+    }),
+    adminList: adminProcedure.query(async () => {
+      try {
+        return await listCategories({ includeInactive: true });
+      } catch (error) {
+        console.error("[Categories Admin List] Error:", error);
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível carregar as categorias." });
+      }
+    }),
+    create: adminProcedure.input(categoryInput).mutation(async ({ input }) => {
+      try {
+        return await createCategory(input);
+      } catch (error) {
+        console.error("[Create Category] Error:", error);
+        throw categoryError(error);
+      }
+    }),
+    update: adminProcedure.input(categoryUpdateInput).mutation(async ({ input }) => {
+      try {
+        return await updateCategory(input.id, input);
+      } catch (error) {
+        console.error("[Update Category] Error:", error);
+        throw categoryError(error);
+      }
+    }),
   }),
   inventory: router({
     list: publicProcedure.query(async () => {

@@ -18,7 +18,13 @@ export async function createContext({ req, res }: { req: Request; res: Response 
     }
     
     try {
-      const user = await getProfile(data.user.id) || await upsertProfile({ id: data.user.id, email: data.user.email, name: data.user.user_metadata?.name });
+      const fallbackName = data.user.user_metadata?.name || data.user.email?.split("@")[0] || "Cliente AODA";
+      const user = await getProfile(data.user.id) || await upsertProfile({
+        id: data.user.id,
+        email: data.user.email || `${data.user.id}@local.aoda`,
+        name: fallbackName,
+        role: "client",
+      });
       return { req, res, user: user || null, accessToken };
     } catch (dbError) {
       console.error("[Context DB Error]", dbError);

@@ -34,6 +34,7 @@ async function startServer() {
   });
 
   app.disable("x-powered-by");
+  app.set("trust proxy", Number(env.TRUST_PROXY || 1));
   app.use((req, res, next) => {
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     if (origin && allowedOrigins.has(origin)) {
@@ -49,6 +50,10 @@ async function startServer() {
     res.setHeader("Permissions-Policy", "geolocation=(), camera=(), microphone=()");
     res.setHeader("X-DNS-Prefetch-Control", "off");
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    if (isProduction) {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
 
     if (req.method === "OPTIONS") {
       res.sendStatus(204);
@@ -88,7 +93,7 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  const port = Number(env.PORT || 3000);
+  const port = Number(env.PORT || 3001);
   server.listen(port, "0.0.0.0", () => {
     logger.info(`Server running on http://localhost:${port}/`);
 

@@ -1,7 +1,7 @@
 /** AODA Editorial Matéria Viva — dados de catálogo de fallback, extensíveis para o catálogo remoto. */
 import { aodaAsset } from "@/lib/assets";
 
-export type ProductCategory = "T-shirts" | "Casacos" | "Acessórios" | "Objetos" | "Edições";
+export type ProductCategory = string;
 
 export type Product = {
   id: string;
@@ -18,13 +18,121 @@ export type Product = {
   stock?: number;
 };
 
-export const categories: { name: ProductCategory; description: string; image: string }[] = [
+export type CatalogCategory = {
+  name: string;
+  description: string;
+  image: string;
+};
+
+const PRODUCT_CATEGORY_STORAGE_KEY = "aoda.product.categories.v1";
+
+export const DEFAULT_PRODUCT_CATEGORIES: CatalogCategory[] = [
   { name: "T-shirts", description: "Algodão, gesto e presença.", image: aodaAsset("heroNature") },
   { name: "Casacos", description: "Silhuetas que ocupam espaço.", image: aodaAsset("capeEditorial") },
   { name: "Acessórios", description: "Detalhes que contam antes de falar.", image: aodaAsset("sacolasProduct3") },
   { name: "Objetos", description: "Peças para viver a marca fora do espelho.", image: aodaAsset("objectsDark") },
   { name: "Edições", description: "Pequenas séries. Grande presença.", image: aodaAsset("product9Editorial") },
 ];
+
+export const categories: CatalogCategory[] = DEFAULT_PRODUCT_CATEGORIES;
+
+export function normalizeCategoryName(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const compact = trimmed.replace(/[_]+/g, " ").replace(/\s+/g, " ");
+  const normalized = compact.replace(/\s*-\s*/g, "-");
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1).toLowerCase();
+}
+
+function getDefaultCategoryImage(name: string) {
+  const key = name.toLowerCase();
+  if (key.includes("casaco")) return aodaAsset("capeEditorial");
+  if (key.includes("objeto")) return aodaAsset("objectsDark");
+  if (key.includes("acess")) return aodaAsset("sacolasProduct3");
+  if (key.includes("edi")) return aodaAsset("product9Editorial");
+  return aodaAsset("heroNature");
+}
+
+function getCategoryStorage() {
+  if (typeof window !== "undefined" && "localStorage" in window) {
+    return window.localStorage;
+  }
+
+  if (typeof globalThis !== "undefined" && "localStorage" in globalThis) {
+    return globalThis.localStorage as Storage;
+  }
+
+  return null;
+}
+
+export function getCatalogCategories(): CatalogCategory[] {
+  const storage = getCategoryStorage();
+  if (!storage) {
+    return DEFAULT_PRODUCT_CATEGORIES;
+  }
+
+  try {
+    const raw = storage.getItem(PRODUCT_CATEGORY_STORAGE_KEY);
+    if (!raw) return DEFAULT_PRODUCT_CATEGORIES;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return DEFAULT_PRODUCT_CATEGORIES;
+
+    const byName = new Map<string, CatalogCategory>();
+    DEFAULT_PRODUCT_CATEGORIES.forEach((category) => {
+      byName.set(category.name.toLowerCase(), { ...category });
+    });
+
+    parsed.forEach((item) => {
+      if (!item || typeof item !== "object") return;
+      const candidate = item as { name?: unknown; description?: unknown; image?: unknown };
+      const name = normalizeCategoryName(typeof candidate.name === "string" ? candidate.name : "");
+      if (!name) return;
+      byName.set(name.toLowerCase(), {
+        name,
+        description: typeof candidate.description === "string" && candidate.description.trim() ? candidate.description.trim() : `${name} da coleção AODA.`,
+        image: typeof candidate.image === "string" && candidate.image.trim() ? candidate.image.trim() : getDefaultCategoryImage(name),
+      });
+    });
+
+    return Array.from(byName.values());
+  } catch {
+    return DEFAULT_PRODUCT_CATEGORIES;
+  }
+}
+
+export function persistCatalogCategories(categoriesToPersist: CatalogCategory[]) {
+  const storage = getCategoryStorage();
+  if (!storage) {
+    return categoriesToPersist;
+  }
+
+  const next = categoriesToPersist
+    .map((category) => ({
+      name: normalizeCategoryName(category.name),
+      description: category.description.trim(),
+      image: category.image.trim(),
+    }))
+    .filter((category) => category.name.length > 0)
+    .filter((category, index, list) => list.findIndex((item) => item.name.toLowerCase() === category.name.toLowerCase()) === index);
+
+  storage.setItem(PRODUCT_CATEGORY_STORAGE_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function defineCatalogCategory(name: string, description?: string, image?: string) {
+  const normalized = normalizeCategoryName(name);
+  if (!normalized) return getCatalogCategories();
+
+  const current = getCatalogCategories();
+  const next = current.filter((category) => category.name.toLowerCase() !== normalized.toLowerCase());
+  next.push({
+    name: normalized,
+    description: description?.trim() || `${normalized} da coleção AODA.`,
+    image: image?.trim() || getDefaultCategoryImage(normalized),
+  });
+
+  return persistCatalogCategories(next);
+}
 
 export const fallbackProducts: Product[] = [
   { id: "aoda-tee-bantu-marfil", name: "T-shirt Bantu — Marfim", category: "T-shirts", price: 20000, stock: 18, image: aodaAsset("product12"), gallery: [aodaAsset("product12"), aodaAsset("heroNatureCatalog"), aodaAsset("photo3"), aodaAsset("product11")], tag: "Nova peça", colors: ["Marfim"], sizes: ["S", "M", "L", "XL"], description: "T-shirt branca AODA com assinatura gráfica Bantu e corte essencial em algodão." },
@@ -38,7 +146,7 @@ export const fallbackProducts: Product[] = [
   { id: "aoda-pouch-object", name: "Sacolas Dark", category: "Acessórios", price: 12800, image: aodaAsset("sacolasProduct2"), tag: "Objeto diário", colors: ["Carvão", "Pedra"], sizes: ["Único"], description: "Uma Sacola de material tátil para os objetos que te acompanham." },
   { id: "aoda-home-piece", name: "Objeto Presença", category: "Objetos", price: 16500, image: aodaAsset("objectsDark"), tag: "AODA casa", colors: ["Preto"], sizes: ["Único"], description: "Uma pequena peça de coleção para guardar, expor ou oferecer." },
   { id: "aoda-tee-archive", name: "T-shirt Arquivo 01", category: "Edições", price: 24500, image: aodaAsset("tshirtBacks"), gallery: [aodaAsset("tshirtBacks"), aodaAsset("poloDuo")], tag: "Arquivo", colors: ["Carvão", "Areia"], sizes: ["S", "M", "L"], description: "Uma edição numerada que recupera um gesto gráfico da AODA." },
-  { id: "aoda-scarf-line", name: "Lenço Traço", category: "Acessórios", price: 14200, image: aodaAsset("sacolasProduct1"), tag: "Novo", colors: ["Verde AODA", "Preto"], sizes: ["Único"], description: "Tecido leve e gráfico para mudar a leitura de qualquer conjunto." },
+  { id: "aoda-scarf-line", name: "Sacola AODA", category: "Acessórios", price: 14200, image: aodaAsset("sacolasProduct1"), tag: "Novo", colors: ["Verde AODA", "Preto"], sizes: ["Único"], description: "Tecido leve e gráfico para mudar a leitura de qualquer conjunto." },
   { id: "aoda-art-series", name: "Série Estúdio 02", category: "Edições", price: 28500, image: aodaAsset("product9Editorial"), tag: "Série curta", colors: ["Carvão"], sizes: ["M", "L"], description: "Uma peça de edição curta para quem acompanha o ritmo do estúdio." },
 ];
 

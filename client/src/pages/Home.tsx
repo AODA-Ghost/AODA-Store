@@ -1,7 +1,7 @@
 /** AODA Editorial Matéria Viva — página inicial assimétrica, fotográfica e aberta a várias categorias. */
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Instagram, Facebook } from "lucide-react";
 import { Link } from "wouter";
-import { categories, fallbackProducts, formatKz } from "@/data/catalog";
+import { formatKz } from "@/data/catalog";
 import { SiteHeader } from "@/components/SiteHeader";
 import { useStore } from "@/contexts/StoreContext";
 import { useCatalog } from "@/contexts/CatalogContext";
@@ -10,7 +10,7 @@ import { RemoteImage } from "@/components/RemoteImage";
 import { buildOrganizationSchema, SeoMeta } from "@/lib/seo";
 
 export default function Home() {
-  const { addToCart } = useStore(); const { products } = useCatalog();
+  const { addToCart } = useStore(); const { products, categories } = useCatalog();
   return <>
     <SeoMeta
       title="AODA — Matéria Viva"
@@ -41,7 +41,7 @@ export default function Home() {
 
     <section className="category-section">
       <div className="section-heading"><div><p className="eyebrow dark"><span /> Escolhe o teu gesto</p><h2>Não há uma única<br /><em>forma de vestir AODA.</em></h2></div><Link href="/shop" className="text-link">Abrir catálogo <ArrowRight size={18} /></Link></div>
-      <div className="category-rail">{categories.map((category, index) => <Link key={category.name} href={`/shop?category=${category.name}`} className={`category-card category-card-${index + 1}`}><RemoteImage src={category.image} alt="" /><div className="category-overlay" /><span className="category-no">0{index + 1}</span><div><h3>{category.name}</h3><p>{category.description}</p></div><ArrowUpRight aria-hidden="true" /></Link>)}</div>
+      <div className="category-rail">{categories.map((category, index) => <Link key={category.name} href={`/shop?category=${encodeURIComponent(category.name)}`} className={`category-card category-card-${index + 1}`}><RemoteImage src={category.image} alt="" /><div className="category-overlay" /><span className="category-no">0{index + 1}</span><div><h3>{category.name}</h3><p>{category.description}</p></div><ArrowUpRight aria-hidden="true" /></Link>)}</div>
     </section>
 
     <section className="featured-section">

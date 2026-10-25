@@ -54,8 +54,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (me.data) setProfile(me.data as Profile);
-    else if (!user) setProfile(null);
+    if (!user) {
+      setProfile(null);
+      return;
+    }
+
+    const fallbackProfile: Profile = {
+      id: user.id,
+      name: user.user_metadata?.name || user.email?.split("@")[0] || "Cliente AODA",
+      email: user.email || "",
+      role: "client",
+    };
+
+    if (me.data) {
+      setProfile({ ...fallbackProfile, ...me.data, email: me.data.email || fallbackProfile.email, name: me.data.name || fallbackProfile.name });
+      return;
+    }
+
+    setProfile(fallbackProfile);
   }, [me.data, user]);
 
   const value = useMemo(() => ({

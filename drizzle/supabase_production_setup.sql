@@ -218,6 +218,22 @@ for all
 using (user_id = auth.uid())
 with check (user_id = auth.uid());
 
+-- 4.6 CATEGORIES — leitura pública das categorias ativas; escrita apenas admin.
+alter table categories enable row level security;
+
+drop policy if exists categories_public_read on categories;
+create policy categories_public_read
+on categories
+for select
+using (active = true or public.is_admin());
+
+drop policy if exists categories_admin_write on categories;
+create policy categories_admin_write
+on categories
+for all
+using (public.is_admin())
+with check (public.is_admin());
+
 
 -- =============================================================================
 -- 5. PROMOVER CONTA A ADMIN  (EDITAR antes de correr!)

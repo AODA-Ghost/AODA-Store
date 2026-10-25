@@ -97,23 +97,23 @@ pnpm dev
   hasSupabaseUrl: true,
   hasServiceRoleKey: true,
 }
-🚀 Server running on http://localhost:3000/
+🚀 Server running on http://localhost:3001/
 ```
 
 ### Testar autenticação
-1. Abrir http://localhost:3000/auth
+1. Abrir http://localhost:3001/auth
 2. Registar nova conta (email + password)
 3. Verificar que login funciona e redireciona para home
 
 ### Testar favoritos
 1. Fazer login
-2. Abrir http://localhost:3000/ (catálogo)
+2. Abrir http://localhost:3001/ (catálogo)
 3. Clicar em coração para adicionar favorito
 4. Verificar que favorito aparece em "Meus Favoritos"
 
 ### Testar upload (admin)
 1. Fazer login como admin
-2. Ir para http://localhost:3000/admin
+2. Ir para http://localhost:3001/admin
 3. Upload de imagem de produto
 4. Verificar que imagem aparece em Supabase Storage
 

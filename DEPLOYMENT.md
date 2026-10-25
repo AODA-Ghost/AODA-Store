@@ -20,7 +20,14 @@ Copia `.env.local.example` para `.env.local` e preenche os valores reais. **Nunc
 | `SUPABASE_ANON_KEY` | Sim | Chave anon do servidor |
 | `SUPABASE_SERVICE_ROLE_KEY` | Sim | Chave service role — **nunca** no frontend |
 | `SUPABASE_STORAGE_BUCKET` | Não | Bucket de imagens de produtos (default `product-images`) |
+| `VITE_WHATSAPP_NUMBER` | Sim (checkout) | Número público usado no link `wa.me` do checkout (`244900000000`) |
+| `VITE_BANK_NAME` | Sim (checkout) | Banco público apresentado ao cliente (`Banco Atlântico`) |
+| `VITE_BANK_ACCOUNT_HOLDER` | Sim (checkout) | Titular da conta pública (`Stefanio Elisandro Suluka Costa`) |
+| `VITE_BANK_IBAN` | Sim (checkout) | IBAN público (`AO06005500005258779510183`) |
 | `DATABASE_URL` | Sim em produção | Ligação Postgres directa |
+| `NODE_ENV` | Sim em produção | Define o ambiente (`production` em live) |
+| `PORT` | Sim em produção | Porta do servidor Node |
+| `TRUST_PROXY` | Sim em produção | `1` quando há proxy/reverse proxy em frente (Nginx/Caddy/Cloudflare) |
 | `CORS_ALLOWED_ORIGINS` | Sim em produção | Origens permitidas, separadas por vírgulas |
 | `RATE_LIMIT_PER_MINUTE` | Não | Limite por minuto (default 500) |
 | `TWILIO_ACCOUNT_SID` | Não | Notificações WhatsApp (Twilio) |
@@ -41,7 +48,8 @@ As migrations aplicam-se **manualmente** no SQL Editor do Supabase (o `drizzle/m
 
 1. `drizzle/0004_supabase_migration.sql` — schema inicial Postgres (profiles, inventory, orders, order_items, favorites, RLS). **Não** correr as migrations `0000–0003` (são restos MySQL).
 2. `drizzle/0005_orders_management.sql` — estados de encomenda, `payment_proof_path`, `idempotency_key`.
-3. `drizzle/supabase_production_setup.sql` — buckets de storage (`product-images` público, `payment-proofs` privado), policies do Storage, endurecimento RLS e instrução de promoção do primeiro administrador.
+3. `drizzle/0006_categories.sql` — tabela `categories`, seed das cinco categorias existentes, `category_id` nos produtos (ligado pelo nome atual) e RLS.
+4. `drizzle/supabase_production_setup.sql` — buckets de storage (`product-images` público, `payment-proofs` privado), policies do Storage, endurecimento RLS e instrução de promoção do primeiro administrador.
 
 ### Promover o primeiro administrador
 
@@ -73,7 +81,7 @@ Criar o bot: configura um número de WhatsApp no Twilio Programmable WhatsApp (h
 
 ## 6. Checklist de lançamento
 
-1. Correr as 3 migrations/SQL no SQL Editor (0004 → 0005 → setup de produção).
+1. Correr as 4 migrations/SQL no SQL Editor (0004 → 0005 → 0006 → setup de produção).
 2. Promover o teu perfil a administrador (bloco comentado do setup).
 3. Preencher `.env.local` completo; confirmar que `CORS_ALLOWED_ORIGINS` tem o domínio real.
 4. `pnpm check && pnpm test && pnpm build`.

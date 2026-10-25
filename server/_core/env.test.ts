@@ -3,10 +3,10 @@ import { getAllowedOrigins, validateServerEnvironment } from "./env";
 
 describe("ambiente do servidor", () => {
   it("aceita origins configuradas em produção e ignora valores vazios", () => {
-    expect(getAllowedOrigins("https://app.aoda.com, https://admin.aoda.com, , localhost:3000")).toEqual([
+    expect(getAllowedOrigins("https://app.aoda.com, https://admin.aoda.com, , localhost:3001")).toEqual([
       "https://app.aoda.com",
       "https://admin.aoda.com",
-      "localhost:3000",
+      "localhost:3001",
     ]);
   });
 

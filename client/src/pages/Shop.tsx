@@ -2,7 +2,7 @@
 import { ArrowUpRight, Heart, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { categories, formatKz, type Product, type ProductCategory } from "@/data/catalog";
+import { formatKz, type Product, type ProductCategory } from "@/data/catalog";
 import { SiteHeader } from "@/components/SiteHeader";
 import { useStore } from "@/contexts/StoreContext";
 import { useCatalog } from "@/contexts/CatalogContext";
@@ -13,7 +13,7 @@ import { buildOrganizationSchema, buildProductSchema, getPageMeta, SeoMeta } fro
 export default function Shop() {
   const [location] = useLocation();
   const { favorites, isFavorite, toggleFavorite } = useStore();
-  const { products } = useCatalog();
+  const { products, categories } = useCatalog();
   const params = new URLSearchParams(location.split("?")[1] || "");
   const queryCategory = params.get("category") as ProductCategory | null;
   const focusProductId = params.get("focus");

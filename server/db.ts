@@ -1,7 +1,7 @@
 import postgres from "postgres";
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { favorites, inventoryProducts, orderItems, orders, profiles, type InventoryProduct, type Order, type OrderItem, type OrderStatus, type Profile } from "../drizzle/schema";
+import { categories, favorites, inventoryProducts, orderItems, orders, profiles, type InventoryProduct, type Order, type OrderItem, type OrderStatus, type Profile } from "../drizzle/schema";
 import { aggregateRequestedQuantities } from "./inventoryUtils";
 import { canTransition } from "./orderRules";
 
@@ -47,6 +47,29 @@ async function requireDb() { const db = getDb(); if (!db) throw new Error("A bas
 type SeedProduct = { externalId: string; name: string; category: string; image: string; price: number; stock: number; tag?: string; description?: string; colors?: string[]; sizes?: string[] };
 const seed = (product: SeedProduct) => ({ ...product, tag: product.tag || "AODA", description: product.description || `Peça AODA — ${product.name}.`, galleryJson: JSON.stringify([product.image]), colorsJson: JSON.stringify(product.colors || ["AODA"]), sizesJson: JSON.stringify(product.sizes || ["Único"]) });
 const image = (name: string) => `/assets/${name}`;
+function defaultCategoryImage(name: string) {
+  const key = name.toLowerCase();
+  if (key.includes("casaco")) return image("aoda-cape-editorial_d68e7b41.jpg");
+  if (key.includes("objeto")) return image("objects-aoda-dark.jpg");
+  if (key.includes("acess")) return image("Sacolas-product-4-3.jpg");
+  if (key.includes("edi")) return image("casacos-product-9.jpg");
+  return image("hero_nature_73790e3c.jpg");
+}
+export function normalizeCategoryName(value: string) {
+  const trimmed = value.trim().replace(/[_\s]+/g, " ");
+  if (!trimmed) return "";
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+}
+export function categorySlug(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 90) || "categoria";
+}
+const DEFAULT_CATEGORY_SEED = [
+  { name: "T-shirts", slug: "t-shirts", description: "Algodão, gesto e presença.", image: image("hero_nature_73790e3c.jpg") },
+  { name: "Casacos", slug: "casacos", description: "Silhuetas que ocupam espaço.", image: image("aoda-cape-editorial_d68e7b41.jpg") },
+  { name: "Acessórios", slug: "acessorios", description: "Detalhes que contam antes de falar.", image: image("Sacolas-product-4-3.jpg") },
+  { name: "Objetos", slug: "objetos", description: "Peças para viver a marca fora do espelho.", image: image("objects-aoda-dark.jpg") },
+  { name: "Edições", slug: "edicoes", description: "Pequenas séries. Grande presença.", image: image("casacos-product-9.jpg") },
+];
 const inventorySeed = [
   seed({ externalId: "aoda-tee-bantu-marfil", name: "T-shirt Bantu — Marfim", category: "T-shirts", image: image("product-12_bfe740e2.jpg"), price: 20000, stock: 18, tag: "Nova peça", colors: ["Marfim"], sizes: ["S", "M", "L", "XL"] }),
   seed({ externalId: "aoda-tee-bantu-carvao", name: "T-shirt Bantu — Carvão", category: "T-shirts", image: image("product-10_47d61e8f.jpg"), price: 20500, stock: 16, tag: "Nova peça", colors: ["Carvão", "Verde AODA"], sizes: ["S", "M", "L", "XL"] }),
@@ -59,7 +82,7 @@ const inventorySeed = [
   seed({ externalId: "aoda-pouch-object", name: "Sacola Dark", category: "Acessórios", image: image("sacolas-product-4-2.jpg"), price: 12800, stock: 11, tag: "Objeto diário", colors: ["Carvão", "Pedra"] }),
   seed({ externalId: "aoda-home-piece", name: "Objeto Presença", category: "Objetos", image: image("objects-aoda-dark.jpg"), price: 16500, stock: 5, tag: "AODA casa", colors: ["Preto"] }),
   seed({ externalId: "aoda-tee-archive", name: "T-shirt Arquivo 01", category: "Edições", image: image("tshirt-backs_40d2e509.jpg"), price: 24500, stock: 4, tag: "Arquivo", colors: ["Carvão", "Areia"], sizes: ["S", "M", "L"] }),
-  seed({ externalId: "aoda-scarf-line", name: "Lenço Traço", category: "Acessórios", image: image("sacolas-product-4-1.jpg"), price: 14200, stock: 8, tag: "Novo", colors: ["Verde AODA", "Preto"] }),
+  seed({ externalId: "aoda-scarf-line", name: "Sacola AODA", category: "Acessórios", image: image("sacolas-product-4-1.jpg"), price: 14200, stock: 8, tag: "Novo", colors: ["Verde AODA", "Preto"] }),
   seed({ externalId: "aoda-art-series", name: "Série Estúdio 02", category: "Edições", image: image("casacos-product-9.jpg"), price: 28500, stock: 6, tag: "Série curta", colors: ["Carvão"], sizes: ["M", "L"] }),
 ];
 
@@ -72,7 +95,7 @@ export async function updateProfile(input: { id: string; name?: string; email?: 
   return result[0] ?? (await upsertProfile({ id: input.id, name: nextName, email: nextEmail, role: input.role || previous.role || "client" })); }
 export async function getProfile(id: string) { const db = getDb(); if (!db) return undefined; return (await db.select().from(profiles).where(eq(profiles.id, id)).limit(1))[0]; }
 function parseStringArray(value: string | null, fallback: string[]) { try { const parsed: unknown = value ? JSON.parse(value) : fallback; return Array.isArray(parsed) && parsed.every(item => typeof item === "string") ? parsed : fallback; } catch { return fallback; } }
-function serializeProduct(product: InventoryProduct) { return { id: product.id, externalId: product.externalId, name: product.name, category: product.category, image: product.image || "/aoda-favicon.png", gallery: parseStringArray(product.galleryJson, product.image ? [product.image] : []), tag: product.tag, description: product.description, colors: parseStringArray(product.colorsJson, ["AODA"]), sizes: parseStringArray(product.sizesJson, ["Único"]), price: product.price, stock: product.stock, lowStockThreshold: product.lowStockThreshold }; }
+function serializeProduct(product: InventoryProduct) { return { id: product.id, externalId: product.externalId, name: product.name, category: product.category, categoryId: product.categoryId, image: product.image || "/aoda-favicon.png", gallery: parseStringArray(product.galleryJson, product.image ? [product.image] : []), tag: product.tag, description: product.description, colors: parseStringArray(product.colorsJson, ["AODA"]), sizes: parseStringArray(product.sizesJson, ["Único"]), price: product.price, stock: product.stock, lowStockThreshold: product.lowStockThreshold }; }
 export type CatalogProductInput = { name: string; category: string; image: string; gallery: string[]; tag: string; description: string; colors: string[]; sizes: string[]; price: number; stock: number; lowStockThreshold?: number };
 function fallbackCatalogProducts() {
   return inventorySeed.map((product, index) => ({
@@ -92,7 +115,84 @@ function fallbackCatalogProducts() {
   }));
 }
 
-export async function ensureInventorySeed() { const db = getDb(); if (!db) return; for (const product of inventorySeed) await db.insert(inventoryProducts).values(product).onConflictDoUpdate({ target: inventoryProducts.externalId, set: { name: product.name, category: product.category, image: product.image, galleryJson: product.galleryJson, tag: product.tag, description: product.description, colorsJson: product.colorsJson, sizesJson: product.sizesJson, price: product.price } }); }
+async function uniqueCategorySlug(db: Db, base: string) {
+  let slug = base;
+  let suffix = 2;
+  while ((await db.select({ id: categories.id }).from(categories).where(eq(categories.slug, slug)).limit(1)).length) {
+    slug = `${base.slice(0, 94)}-${suffix++}`;
+  }
+  return slug;
+}
+async function syncInventoryCategoryLinks(db: Db) {
+  await db.execute(sql`update "inventory_products" as product set "category_id" = category."id" from "categories" as category where product."category_id" is null and lower(product."category") = lower(category."name")`);
+}
+async function resolveCategoryId(db: AnyQuery, categoryName: string) {
+  const normalized = categoryName.trim().toLowerCase();
+  if (!normalized) return null;
+  const row = (await db.select({ id: categories.id }).from(categories).where(sql`lower(${categories.name}) = ${normalized}`).limit(1))[0];
+  return row?.id ?? null;
+}
+export async function ensureCategorySeed() {
+  const db = getDb();
+  if (!db) return;
+  for (const category of DEFAULT_CATEGORY_SEED) {
+    await db.insert(categories).values(category).onConflictDoNothing({ target: categories.name });
+  }
+}
+export type CategoryInput = { name: string; description?: string; image?: string; active?: boolean };
+export async function listCategories(options: { includeInactive?: boolean } = {}) {
+  await ensureCategorySeed();
+  const db = await requireDb();
+  const rows = await db.select().from(categories).where(options.includeInactive ? undefined : eq(categories.active, true)).orderBy(asc(categories.createdAt), asc(categories.name));
+  return rows.map(category => ({ id: category.id, name: category.name, slug: category.slug, description: category.description, image: category.image || defaultCategoryImage(category.name), active: category.active, createdAt: category.createdAt, updatedAt: category.updatedAt }));
+}
+export async function createCategory(input: CategoryInput) {
+  const db = await requireDb();
+  const name = normalizeCategoryName(input.name);
+  if (name.length < 2) throw new Error("O nome da categoria tem de ter pelo menos 2 caracteres.");
+  const duplicate = (await db.select({ id: categories.id }).from(categories).where(sql`lower(${categories.name}) = ${name.toLowerCase()}`).limit(1))[0];
+  if (duplicate) throw new Error("Já existe uma categoria com este nome.");
+  const slug = await uniqueCategorySlug(db, categorySlug(name));
+  try {
+    const result = await db.insert(categories).values({
+      name,
+      slug,
+      description: input.description?.trim() || `${name} da coleção AODA.`,
+      image: input.image?.trim() || defaultCategoryImage(name),
+      active: input.active ?? true,
+    }).returning();
+    return result[0];
+  } catch (error) {
+    const code = typeof error === "object" && error && "code" in error ? String((error as { code?: string }).code) : undefined;
+    if (code === "23505") throw new Error("Já existe uma categoria com este nome.");
+    throw error;
+  }
+}
+export async function updateCategory(id: string, input: Partial<CategoryInput>) {
+  const db = await requireDb();
+  const current = (await db.select().from(categories).where(eq(categories.id, id)).limit(1))[0];
+  if (!current) throw new Error("Categoria não encontrada.");
+  const name = input.name !== undefined ? normalizeCategoryName(input.name) : current.name;
+  if (name.length < 2) throw new Error("O nome da categoria tem de ter pelo menos 2 caracteres.");
+  if (name.toLowerCase() !== current.name.toLowerCase()) {
+    const duplicate = (await db.select({ id: categories.id }).from(categories).where(and(sql`lower(${categories.name}) = ${name.toLowerCase()}`, sql`${categories.id} <> ${id}`)).limit(1))[0];
+    if (duplicate) throw new Error("Já existe uma categoria com este nome.");
+  }
+  const slug = name.toLowerCase() === current.name.toLowerCase() ? current.slug : await uniqueCategorySlug(db, categorySlug(name));
+  const updated = await db.update(categories).set({
+    name,
+    slug,
+    description: input.description !== undefined ? input.description.trim() : current.description,
+    image: input.image !== undefined ? (input.image.trim() || defaultCategoryImage(name)) : current.image,
+    active: input.active ?? current.active,
+    updatedAt: new Date(),
+  }).where(eq(categories.id, id)).returning();
+  if (name !== current.name) {
+    await db.update(inventoryProducts).set({ category: name, updatedAt: new Date() }).where(eq(inventoryProducts.categoryId, id));
+  }
+  return updated[0];
+}
+export async function ensureInventorySeed() { const db = getDb(); if (!db) return; try { await ensureCategorySeed(); } catch (error) { console.warn("[Categories] Seed indisponível:", error); } for (const product of inventorySeed) await db.insert(inventoryProducts).values(product).onConflictDoUpdate({ target: inventoryProducts.externalId, set: { name: product.name, category: product.category, image: product.image, galleryJson: product.galleryJson, tag: product.tag, description: product.description, colorsJson: product.colorsJson, sizesJson: product.sizesJson, price: product.price } }); try { await syncInventoryCategoryLinks(db); } catch (error) { console.warn("[Categories] Ligação de produtos indisponível:", error); } }
 export async function listInventory() {
   try {
     await ensureInventorySeed();
@@ -108,8 +208,8 @@ export async function listInventory() {
   }
 }
 export async function listLowStock() { await ensureInventorySeed(); const db = await requireDb(); return (await db.select().from(inventoryProducts).where(and(eq(inventoryProducts.active, true), lte(inventoryProducts.stock, inventoryProducts.lowStockThreshold)))).map(serializeProduct); }
-export async function createInventoryProduct(input: CatalogProductInput) { const db = await requireDb(); const externalId = `aoda-${input.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 90)}-${crypto.randomUUID().slice(0, 6)}`; await db.insert(inventoryProducts).values({ externalId, name: input.name, category: input.category, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold || 5 }); return externalId; }
-export async function updateInventoryProduct(externalId: string, input: CatalogProductInput) { const db = await requireDb(); const result = await db.update(inventoryProducts).set({ name: input.name, category: input.category, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold || 5, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id }); if (!result.length) throw new Error("A peça não existe no inventário do estúdio."); }
+export async function createInventoryProduct(input: CatalogProductInput) { const db = await requireDb(); const externalId = `aoda-${input.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 90)}-${crypto.randomUUID().slice(0, 6)}`; const categoryId = await resolveCategoryId(db, input.category).catch(() => null); await db.insert(inventoryProducts).values({ externalId, name: input.name, category: input.category, categoryId, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold || 5 }); return externalId; }
+export async function updateInventoryProduct(externalId: string, input: CatalogProductInput) { const db = await requireDb(); const categoryId = await resolveCategoryId(db, input.category).catch(() => null); const result = await db.update(inventoryProducts).set({ name: input.name, category: input.category, categoryId, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold || 5, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id }); if (!result.length) throw new Error("A peça não existe no inventário do estúdio."); }
 export async function setInventoryStock(externalId: string, stock: number) { const db = await requireDb(); const result = await db.update(inventoryProducts).set({ stock, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id }); if (!result.length) throw new Error("A peça não existe no inventário do estúdio."); }
 export async function listFavorites(userId: string) { const db = await requireDb(); const rows = await db.select({ externalId: inventoryProducts.externalId }).from(favorites).innerJoin(inventoryProducts, eq(favorites.productId, inventoryProducts.id)).where(eq(favorites.userId, userId)); return rows.map(row => row.externalId); }
 export async function toggleFavorite(userId: string, externalId: string) { const db = await requireDb(); const product = (await db.select({ id: inventoryProducts.id }).from(inventoryProducts).where(eq(inventoryProducts.externalId, externalId)).limit(1))[0]; if (!product) throw new Error("Produto não encontrado."); const existing = (await db.select({ id: favorites.id }).from(favorites).where(and(eq(favorites.userId, userId), eq(favorites.productId, product.id))).limit(1))[0]; if (existing) await db.delete(favorites).where(eq(favorites.id, existing.id)); else await db.insert(favorites).values({ userId, productId: product.id }); return listFavorites(userId); }

@@ -126,7 +126,7 @@ grep -r "storagePut\|supabaseAdmin" client/src/
 ## 🧪 Testar Funcionalidades
 
 ### Teste 1: Autenticação (Frontend)
-1. Abrir http://localhost:3000/auth
+1. Abrir http://localhost:3001/auth
 2. Registar nova conta (email + password)
 3. Verificar que login funciona e redireciona para home
 
@@ -141,7 +141,7 @@ grep -r "storagePut\|supabaseAdmin" client/src/
 pnpm dev
 
 # Em outro terminal, chamar uma rota tRPC autenticada
-curl -X POST http://localhost:3000/api/trpc/cart.list \
+curl -X POST http://localhost:3001/api/trpc/cart.list \
   -H "Content-Type: application/json" \
   -d '{"json":null}'
 ```
