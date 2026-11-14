@@ -8,6 +8,7 @@ import { SessionProvider } from "./contexts/SessionContext";
 import { Route, Switch } from "wouter";
 import Home from "./pages/Home";
 import Shop from "./pages/Shop";
+import Favorites from "./pages/Favorites";
 import { CategoryPage } from "./pages/CategoryPage";
 import Auth from "./pages/Auth";
 import Cart from "./pages/Cart";
@@ -27,4 +28,4 @@ function Story() { return <>
 const CasacosRoute = () => <CategoryPage category="Casacos" />;
 const ObjetosRoute = () => <CategoryPage category="Objetos" />;
 
-export default function App() { return <ErrorBoundary><SessionProvider><CatalogProvider><StoreProvider><TooltipProvider><Toaster richColors position="top-right" /><Switch><Route path="/" component={Home} /><Route path="/shop" component={Shop} /><Route path="/Casacos" component={CasacosRoute} /><Route path="/casacos" component={CasacosRoute} /><Route path="/Objetos" component={ObjetosRoute} /><Route path="/objetos" component={ObjetosRoute} /><Route path="/login" component={Auth} /><Route path="/cart" component={Cart} /><Route path="/account" component={Account} /><Route path="/admin" component={Admin} /><Route path="/checkout" component={Checkout} /><Route path="/story" component={Story} /><Route path="/contact" component={Contact} /><Route component={NotFound} /></Switch></TooltipProvider></StoreProvider></CatalogProvider></SessionProvider></ErrorBoundary>; }
+export default function App() { return <ErrorBoundary><SessionProvider><CatalogProvider><StoreProvider><TooltipProvider><Toaster richColors position="top-right" /><Switch><Route path="/" component={Home} /><Route path="/shop" component={Shop} /><Route path="/favorites" component={Favorites} /><Route path="/Casacos" component={CasacosRoute} /><Route path="/casacos" component={CasacosRoute} /><Route path="/Objetos" component={ObjetosRoute} /><Route path="/objetos" component={ObjetosRoute} /><Route path="/login" component={Auth} /><Route path="/cart" component={Cart} /><Route path="/account" component={Account} /><Route path="/admin" component={Admin} /><Route path="/checkout" component={Checkout} /><Route path="/story" component={Story} /><Route path="/contact" component={Contact} /><Route component={NotFound} /></Switch></TooltipProvider></StoreProvider></CatalogProvider></SessionProvider></ErrorBoundary>; }

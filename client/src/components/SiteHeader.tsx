@@ -37,11 +37,11 @@ export function SiteHeader({ dark = false }: { dark?: boolean }) {
       <div className="header-actions">
         <Link href="/account" className="icon-action" aria-label="A minha conta"><UserRound size={19} /></Link>
         {isAuthenticated && <button type="button" className="icon-action" onClick={handleSignOut} aria-label="Sair da conta">Sair</button>}
-        <Link href="/shop" className="saved-action" aria-label={`${favoriteCount} peças guardadas`}><Heart size={18} fill={favoriteCount ? "currentColor" : "none"} />{favoriteCount > 0 && <span>{favoriteCount}</span>}</Link>
+        <Link href="/favorites" className="saved-action" aria-label={`${favoriteCount} peças guardadas`}><Heart size={18} fill={favoriteCount ? "currentColor" : "none"} />{favoriteCount > 0 && <span>{favoriteCount}</span>}</Link>
         <Link href="/cart" className="bag-action" aria-label={`Carrinho, ${cartCount} artigos`}><ShoppingBag size={19} /><span>{cartCount}</span></Link>
         <button className="mobile-menu" onClick={() => setOpen(!open)} aria-expanded={open} aria-label="Abrir menu">{open ? <X size={23} /> : <Menu size={23} />}</button>
       </div>
     </div>
-    {open && <nav className="mobile-nav" aria-label="Navegação móvel">{links.map(([label, href]) => <Link key={href} href={href} onClick={() => setOpen(false)}>{label}</Link>)}<Link href="/login" onClick={() => setOpen(false)}>A minha conta</Link>{isAuthenticated && <button type="button" className="mobile-nav-button" onClick={() => { setOpen(false); void handleSignOut(); }}>Sair</button>}</nav>}
+    {open && <nav className="mobile-nav" aria-label="Navegação móvel">{links.map(([label, href]) => <Link key={href} href={href} onClick={() => setOpen(false)}>{label}</Link>)}<Link href="/favorites" onClick={() => setOpen(false)}>Peças guardadas</Link><Link href="/login" onClick={() => setOpen(false)}>A minha conta</Link>{isAuthenticated && <button type="button" className="mobile-nav-button" onClick={() => { setOpen(false); void handleSignOut(); }}>Sair</button>}</nav>}
   </header>;
 }
