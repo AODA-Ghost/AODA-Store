@@ -1,11 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { createCategory, createInventoryProduct, createOrderWithInventory, getOrderById, getOrderStats, listCategories, listFavorites, listInventory, listLowStock, listOrdersForAdmin, listOrdersForUser, setInventoryStock, setPaymentProofPath, toggleFavorite, updateCategory, updateInventoryProduct, updateOrderStatus, updateProfile } from "./db";
-import { deletePaymentProof, paymentProofSignedUrl, storagePut, storagePutProof } from "./storage";
-import { notifyOwner } from "./_core/notification";
+import { createCategory, createInventoryProduct, createOrderWithInventory, deleteCategory, deleteInventoryProduct, getOrderById, getOrderStats, getPublicStoreSettings, getStoreSettings, isProductImageReferenced, listAuditLogs, listCategories, listCustomerNotifications, listFavorites, listInventory, listInventoryForAdmin, listLowStock, listOrderStatusHistory, listOrdersForAdmin, listOrdersForUser, listProfilesForAdmin, logCustomerNotification, recordAuditLog, setInventoryActive, setInventoryStock, setPaymentProofPath, setProfileRole, toggleFavorite, updateCategory, updateInventoryProduct, updateOrderStatus, updateProfile, updateStoreSettings } from "./db";
+import { deletePaymentProof, deleteProductImage, paymentProofSignedUrl, storagePut, storagePutProof } from "./storage";
+import { notifyCustomerWhatsApp, notifyOwner, renderCustomerMessage } from "./_core/notification";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { systemRouter } from "./_core/systemRouter";
 import { canUploadProof, canViewProof } from "./orderRules";
+import { storageBucket } from "./supabase";
 
 const productInput = z.object({ name: z.string().trim().min(2).max(255), category: z.string().trim().min(2).max(80), image: z.string().trim().min(1), gallery: z.array(z.string().trim().min(1)).max(12), tag: z.string().trim().min(1).max(120), description: z.string().trim().min(2).max(3000), colors: z.array(z.string().trim().min(1).max(80)).min(1).max(20), sizes: z.array(z.string().trim().min(1).max(40)).min(1).max(20), price: z.number().int().min(0).max(100000000), stock: z.number().int().min(0).max(100000), lowStockThreshold: z.number().int().min(0).max(100000).optional() });
 const categoryInput = z.object({ name: z.string().trim().min(2).max(80), description: z.string().trim().max(1000).optional(), image: z.string().trim().max(2048).optional(), active: z.boolean().optional() });
@@ -15,7 +16,7 @@ function categoryError(error: unknown): TRPCError {
   if (error instanceof Error && error.message.startsWith("Categoria não encontrada")) return new TRPCError({ code: "NOT_FOUND", message: error.message });
   return new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível guardar a categoria. Tente novamente." });
 }
-export const orderInput = z.object({ paymentMethod: z.enum(["transfer", "cod"]), customerName: z.string().trim().min(3).max(255), customerEmail: z.string().trim().email().max(320), customerPhone: z.string().trim().min(7).max(64), shippingAddress: z.string().trim().min(6).max(1000), province: z.string().trim().min(2).max(120), municipality: z.string().trim().min(2).max(120), idempotencyKey: z.string().trim().min(1).max(128).optional(), items: z.array(z.object({ externalId: z.string().min(1).max(128), quantity: z.number().int().min(1).max(20), selectedSize: z.string().trim().min(1).max(40), selectedColor: z.string().trim().min(1).max(80) })).min(1).max(30) });
+export const orderInput = z.object({ paymentMethod: z.enum(["transfer", "cod"]), customerName: z.string().trim().min(3).max(255), customerEmail: z.string().trim().email().max(320), customerPhone: z.string().trim().min(7).max(64), shippingAddress: z.string().trim().min(6).max(1000), province: z.string().trim().min(2).max(120), municipality: z.string().trim().min(2).max(120), idempotencyKey: z.string().trim().min(1).max(128).optional(), items: z.array(z.object({ externalId: z.string().min(1).max(128), quantity: z.number().int().min(1).max(1000), selectedSize: z.string().trim().min(1).max(40), selectedColor: z.string().trim().min(1).max(80) })).min(1).max(1000) });
 
 function detectImageMimeType(buffer: Buffer): "image/jpeg" | "image/png" | "image/webp" | null {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
@@ -42,6 +43,75 @@ function extensionForMime(mime: ProofMime): string {
 
 const proofMimeSchema = z.enum(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const orderStatusSchema = z.enum(["pending", "confirmed", "shipped", "delivered", "cancelled"]);
+type OrderStatusValue = z.infer<typeof orderStatusSchema>;
+
+const ORDER_STATUS_LABEL: Record<OrderStatusValue, string> = {
+  pending: "Pendente",
+  confirmed: "Confirmada",
+  shipped: "Expedida",
+  delivered: "Entregue",
+  cancelled: "Cancelada",
+};
+
+const storeSettingsInput = z.object({
+  shippingFee: z.number().int().min(0).max(100000000).optional(),
+  freeShippingThreshold: z.number().int().min(0).max(100000000).optional(),
+  defaultLowStockThreshold: z.number().int().min(0).max(100000).optional(),
+  maxItemQuantity: z.number().int().min(1).max(1000).optional(),
+  maxItemsPerOrder: z.number().int().min(1).max(1000).optional(),
+  bankName: z.string().trim().max(160).optional(),
+  bankAccountHolder: z.string().trim().max(255).optional(),
+  bankAccountNumber: z.string().trim().max(120).optional(),
+  bankIban: z.string().trim().max(120).optional(),
+  bankInstructions: z.string().trim().max(1000).optional(),
+  supportEmail: z.string().trim().max(320).optional(),
+  supportPhone: z.string().trim().max(64).optional(),
+  transferEnabled: z.boolean().optional(),
+  codEnabled: z.boolean().optional(),
+  customerNotificationsEnabled: z.boolean().optional(),
+  orderStatusTemplate: z.string().trim().min(10).max(2000).optional(),
+});
+
+function productImageKey(value: string) {
+  try {
+    const parsed = new URL(value, "https://local.invalid");
+    const marker = `/object/public/${storageBucket}/`;
+    const index = parsed.pathname.indexOf(marker);
+    if (index === -1) return null;
+    const key = decodeURIComponent(parsed.pathname.slice(index + marker.length));
+    return key.startsWith("products/") ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+async function sendStatusNotification(order: { id: string; orderNumber: string; status: string; customerName: string; customerPhone: string }, actor: { id: string } | null) {
+  const settings = await getStoreSettings();
+  if (!settings.customerNotificationsEnabled) {
+    return { status: "skipped" as const, error: "Notificações ao cliente estão desativadas nas definições." };
+  }
+  const status = ORDER_STATUS_LABEL[order.status as OrderStatusValue] ?? order.status;
+  const message = renderCustomerMessage(settings.orderStatusTemplate, {
+    customerName: order.customerName,
+    orderNumber: order.orderNumber,
+    status,
+  });
+  const result = await notifyCustomerWhatsApp(order.customerPhone, message, {
+    orderNumber: order.orderNumber,
+    status,
+    customerName: order.customerName,
+  });
+  await logCustomerNotification({
+    orderId: order.id,
+    recipient: order.customerPhone,
+    templateKey: "order-status",
+    status: result.status,
+    message,
+    error: result.error,
+    createdById: actor?.id ?? null,
+  });
+  return result;
+}
 
 export const appRouter = router({
   system: systemRouter,
@@ -67,6 +137,65 @@ export const appRouter = router({
 
       return profile;
     })
+  }),
+  settings: router({
+    public: publicProcedure.query(async () => {
+      try {
+        return await getPublicStoreSettings();
+      } catch (error) {
+        console.error("[Public Settings] Error:", error);
+        return {
+          shippingFee: 1800,
+          freeShippingThreshold: 0,
+          defaultLowStockThreshold: 5,
+          maxItemQuantity: 20,
+          maxItemsPerOrder: 30,
+          bankName: "Banco Atlântico",
+          bankAccountHolder: "Stefanio Elisandro Suluka Costa",
+          bankAccountNumber: "",
+          bankIban: "AO06005500005258779510183",
+          bankInstructions: "Usa o número da encomenda como referência.",
+          supportEmail: "",
+          supportPhone: "",
+          transferEnabled: true,
+          codEnabled: true,
+        };
+      }
+    }),
+    get: adminProcedure.query(async () => getStoreSettings()),
+    update: adminProcedure.input(storeSettingsInput).mutation(async ({ ctx, input }) => {
+      try {
+        const settings = await updateStoreSettings(input, ctx.user);
+        await recordAuditLog(ctx.user, { action: "settings.update", entityType: "settings", entityId: "store", metadata: input });
+        return settings;
+      } catch (error) {
+        console.error("[Update Settings] Error:", error);
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Não foi possível guardar as definições." });
+      }
+    }),
+  }),
+  customers: router({
+    list: adminProcedure.input(z.object({
+      search: z.string().trim().max(200).optional(),
+      role: z.enum(["client", "admin"]).optional(),
+      page: z.number().int().min(1).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+    })).query(async ({ input }) => listProfilesForAdmin(input)),
+    setRole: adminProcedure.input(z.object({ profileId: z.string().uuid(), role: z.enum(["client", "admin"]) })).mutation(async ({ ctx, input }) => {
+      try {
+        const profile = await setProfileRole(input.profileId, input.role, ctx.user);
+        await recordAuditLog(ctx.user, { action: "customer.setRole", entityType: "profile", entityId: input.profileId, metadata: { role: input.role } });
+        return profile;
+      } catch (error) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Não foi possível alterar a permissão." });
+      }
+    }),
+  }),
+  audit: router({
+    list: adminProcedure.input(z.object({
+      page: z.number().int().min(1).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+    })).query(async ({ input }) => listAuditLogs(input)),
   }),
   favorites: router({
     list: protectedProcedure.query(async ({ ctx }) => {
@@ -109,20 +238,33 @@ export const appRouter = router({
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível carregar as categorias." });
       }
     }),
-    create: adminProcedure.input(categoryInput).mutation(async ({ input }) => {
+    create: adminProcedure.input(categoryInput).mutation(async ({ ctx, input }) => {
       try {
-        return await createCategory(input);
+        const category = await createCategory(input);
+        await recordAuditLog(ctx.user, { action: "category.create", entityType: "category", entityId: category.id, metadata: { name: category.name } });
+        return category;
       } catch (error) {
         console.error("[Create Category] Error:", error);
         throw categoryError(error);
       }
     }),
-    update: adminProcedure.input(categoryUpdateInput).mutation(async ({ input }) => {
+    update: adminProcedure.input(categoryUpdateInput).mutation(async ({ ctx, input }) => {
       try {
-        return await updateCategory(input.id, input);
+        const category = await updateCategory(input.id, input);
+        await recordAuditLog(ctx.user, { action: "category.update", entityType: "category", entityId: input.id, metadata: input });
+        return category;
       } catch (error) {
         console.error("[Update Category] Error:", error);
         throw categoryError(error);
+      }
+    }),
+    remove: adminProcedure.input(z.object({ id: z.string().uuid() })).mutation(async ({ ctx, input }) => {
+      try {
+        const category = await deleteCategory(input.id);
+        await recordAuditLog(ctx.user, { action: "category.remove", entityType: "category", entityId: input.id, metadata: { name: category.name } });
+        return { ok: true as const };
+      } catch (error) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Não foi possível eliminar a categoria." });
       }
     }),
   }),
@@ -138,6 +280,14 @@ export const appRouter = router({
         });
       }
     }),
+    adminList: adminProcedure.query(async () => {
+      try {
+        return await listInventoryForAdmin();
+      } catch (error) {
+        console.error("[Admin Inventory List] Error:", error);
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível carregar o inventário completo." });
+      }
+    }),
     lowStock: adminProcedure.query(async () => {
       try {
         return await listLowStock();
@@ -149,9 +299,11 @@ export const appRouter = router({
         });
       }
     }),
-    create: adminProcedure.input(productInput).mutation(async ({ input }) => {
+    create: adminProcedure.input(productInput).mutation(async ({ ctx, input }) => {
       try {
-        return await createInventoryProduct(input);
+        const externalId = await createInventoryProduct(input);
+        await recordAuditLog(ctx.user, { action: "product.create", entityType: "product", entityId: externalId, metadata: { name: input.name, category: input.category } });
+        return externalId;
       } catch (error) {
         console.error("[Create Product] Error:", error);
         throw new TRPCError({
@@ -160,9 +312,11 @@ export const appRouter = router({
         });
       }
     }),
-    update: adminProcedure.input(z.object({ externalId: z.string().min(1).max(128), product: productInput })).mutation(async ({ input }) => {
+    update: adminProcedure.input(z.object({ externalId: z.string().min(1).max(128), product: productInput })).mutation(async ({ ctx, input }) => {
       try {
-        return await updateInventoryProduct(input.externalId, input.product);
+        await updateInventoryProduct(input.externalId, input.product);
+        await recordAuditLog(ctx.user, { action: "product.update", entityType: "product", entityId: input.externalId, metadata: { name: input.product.name } });
+        return { ok: true as const };
       } catch (error) {
         console.error("[Update Product] Error:", error);
         throw new TRPCError({
@@ -171,15 +325,66 @@ export const appRouter = router({
         });
       }
     }),
-    setStock: adminProcedure.input(z.object({ externalId: z.string().min(1).max(128), stock: z.number().int().min(0).max(100000) })).mutation(async ({ input }) => {
+    setStock: adminProcedure.input(z.object({ externalId: z.string().min(1).max(128), stock: z.number().int().min(0).max(100000) })).mutation(async ({ ctx, input }) => {
       try {
-        return await setInventoryStock(input.externalId, input.stock);
+        await setInventoryStock(input.externalId, input.stock);
+        await recordAuditLog(ctx.user, { action: "product.setStock", entityType: "product", entityId: input.externalId, metadata: { stock: input.stock } });
+        return { ok: true as const };
       } catch (error) {
         console.error("[Set Stock] Error:", error);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "Não foi possível atualizar o stock."
         });
+      }
+    }),
+    setActive: adminProcedure.input(z.object({ externalId: z.string().min(1).max(128), active: z.boolean() })).mutation(async ({ ctx, input }) => {
+      try {
+        const product = await setInventoryActive(input.externalId, input.active);
+        await recordAuditLog(ctx.user, { action: input.active ? "product.activate" : "product.archive", entityType: "product", entityId: input.externalId, metadata: { name: product.name } });
+        return { ok: true as const, active: input.active };
+      } catch (error) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Não foi possível alterar o estado do produto." });
+      }
+    }),
+    remove: adminProcedure.input(z.object({ externalId: z.string().min(1).max(128) })).mutation(async ({ ctx, input }) => {
+      try {
+        const product = await deleteInventoryProduct(input.externalId);
+        const urls = new Set<string>();
+        if (product.image) urls.add(product.image);
+        try {
+          for (const url of JSON.parse(product.galleryJson || "[]")) if (typeof url === "string") urls.add(url);
+        } catch {
+          console.warn("[Remove Product] Galeria inválida:", product.galleryJson);
+        }
+        for (const url of Array.from(urls)) {
+          const key = productImageKey(url);
+          if (!key) continue;
+          try {
+            if (!(await isProductImageReferenced(url))) await deleteProductImage(key);
+          } catch (cleanupError) {
+            console.error("[Remove Product] Falha ao limpar imagem:", cleanupError);
+          }
+        }
+        await recordAuditLog(ctx.user, { action: "product.remove", entityType: "product", entityId: input.externalId, metadata: { name: product.name } });
+        return { ok: true as const };
+      } catch (error) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Não foi possível eliminar o produto." });
+      }
+    }),
+    removeImage: adminProcedure.input(z.object({ url: z.string().trim().min(1).max(2048) })).mutation(async ({ ctx, input }) => {
+      const key = productImageKey(input.url);
+      if (!key) throw new TRPCError({ code: "BAD_REQUEST", message: "Este ficheiro não pertence à galeria gerida pelo estúdio." });
+      if (await isProductImageReferenced(input.url)) {
+        throw new TRPCError({ code: "CONFLICT", message: "Esta imagem ainda está associada a uma peça do catálogo." });
+      }
+      try {
+        await deleteProductImage(key);
+        await recordAuditLog(ctx.user, { action: "product.removeImage", entityType: "product", entityId: key });
+        return { ok: true as const };
+      } catch (error) {
+        console.error("[Remove Product Image] Error:", error);
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível remover a imagem do storage." });
       }
     }),
     uploadImage: adminProcedure.input(z.object({ fileName: z.string().min(1).max(255), mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]), base64: z.string().min(1) })).mutation(async ({ ctx, input }) => {
@@ -192,7 +397,9 @@ export const appRouter = router({
       const safeBaseName = input.fileName.replace(/[^a-zA-Z0-9._-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") || "upload";
       const safeName = safeBaseName.length > 120 ? `${safeBaseName.slice(0, 120)}.png` : safeBaseName;
       try {
-        return await storagePut(`products/${ctx.user.id}/${Date.now()}-${safeName}`, data, input.mimeType);
+        const uploaded = await storagePut(`products/${ctx.user.id}/${Date.now()}-${safeName}`, data, input.mimeType);
+        await recordAuditLog(ctx.user, { action: "product.uploadImage", entityType: "product", entityId: uploaded.key, metadata: { fileName: input.fileName } });
+        return uploaded;
       } catch (error) {
         console.error("[Upload Image] Error:", error);
         throw new TRPCError({
@@ -270,9 +477,12 @@ export const appRouter = router({
       page: z.number().int().min(1).optional(),
       limit: z.number().int().min(1).max(100).optional(),
       status: orderStatusSchema.optional(),
+      search: z.string().trim().max(200).optional(),
+      from: z.string().trim().max(40).optional(),
+      to: z.string().trim().max(40).optional(),
     })).query(async ({ input }) => {
       try {
-        return await listOrdersForAdmin({ page: input.page, limit: input.limit, status: input.status });
+        return await listOrdersForAdmin({ page: input.page, limit: input.limit, status: input.status, search: input.search, from: input.from, to: input.to });
       } catch (error) {
         console.error("[Orders List] Error:", error);
         throw new TRPCError({
@@ -281,9 +491,18 @@ export const appRouter = router({
         });
       }
     }),
-    updateStatus: adminProcedure.input(z.object({ orderId: z.string().uuid(), status: orderStatusSchema })).mutation(async ({ input }) => {
+    updateStatus: adminProcedure.input(z.object({ orderId: z.string().uuid(), status: orderStatusSchema, note: z.string().trim().max(1000).optional() })).mutation(async ({ ctx, input }) => {
       try {
-        return await updateOrderStatus(input.orderId, input.status);
+        const updated = await updateOrderStatus(input.orderId, input.status, ctx.user, input.note);
+        await recordAuditLog(ctx.user, { action: "order.updateStatus", entityType: "order", entityId: input.orderId, metadata: { status: input.status, orderNumber: updated.orderNumber, note: input.note ?? null } });
+        let notification: Awaited<ReturnType<typeof sendStatusNotification>>;
+        try {
+          notification = await sendStatusNotification(updated, ctx.user);
+        } catch (notificationError) {
+          console.error("[Update Order Status] Notification unavailable:", notificationError);
+          notification = { status: "failed", error: notificationError instanceof Error ? notificationError.message : "Notificação indisponível." };
+        }
+        return { ...updated, notification };
       } catch (error) {
         if (error instanceof Error && error.message.startsWith("Transição inválida")) {
           throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
@@ -294,6 +513,21 @@ export const appRouter = router({
           message: "Não foi possível atualizar o estado da encomenda."
         });
       }
+    }),
+    history: adminProcedure.input(z.object({ orderId: z.string().uuid() })).query(async ({ input }) => listOrderStatusHistory(input.orderId)),
+    notifications: adminProcedure.input(z.object({ orderId: z.string().uuid() })).query(async ({ input }) => listCustomerNotifications(input.orderId)),
+    resendNotification: adminProcedure.input(z.object({ orderId: z.string().uuid() })).mutation(async ({ ctx, input }) => {
+      const order = await getOrderById(input.orderId);
+      if (!order) throw new TRPCError({ code: "NOT_FOUND", message: "Encomenda não encontrada." });
+      let notification: Awaited<ReturnType<typeof sendStatusNotification>>;
+      try {
+        notification = await sendStatusNotification(order, ctx.user);
+      } catch (notificationError) {
+        console.error("[Resend Notification] Unavailable:", notificationError);
+        notification = { status: "failed", error: notificationError instanceof Error ? notificationError.message : "Notificação indisponível." };
+      }
+      await recordAuditLog(ctx.user, { action: "order.resendNotification", entityType: "order", entityId: input.orderId, metadata: { status: notification.status } });
+      return notification;
     }),
     uploadProof: publicProcedure.input(z.object({
       orderId: z.string().uuid(),

@@ -1,7 +1,5 @@
 type PublicEnv = Record<string, string | undefined>;
 
-const env: PublicEnv = (import.meta as ImportMeta & { env?: PublicEnv }).env ?? {};
-
 export const DEFAULT_WHATSAPP_NUMBER = "244900000000";
 export const DEFAULT_BANK_DETAILS = {
   name: "Banco Atlântico",
@@ -10,6 +8,7 @@ export const DEFAULT_BANK_DETAILS = {
 } as const;
 
 function publicValue(key: string, fallback: string) {
+  const env: PublicEnv = (import.meta as ImportMeta & { env?: PublicEnv }).env ?? {};
   const value = env[key];
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
 }

@@ -2,9 +2,9 @@
 -- AODA-Store · Configuração de produção — Supabase SQL Editor
 -- -----------------------------------------------------------------------------
 -- PRÉ-REQUISITOS:
---   1. Já deves ter aplicado as migrations Drizzle (0000 → 0004+) na base de
---      dados. Se não, aplica primeiro: 0000…0004 e a nova 0005 (gestão de
---      encomendas) — ver docs.
+--   1. Já deves ter aplicado as migrations Drizzle (0000 → 0007) na base de
+--      dados. Se não, aplica primeiro: 0000…0004 e as migrations SQL manuais
+--      0005 (gestão de encomendas), 0006 (categorias) e 0007 (operações) — ver docs.
 --   2. Este ficheiro é IDEMPOTENTE (pode correr mais do que uma vez).
 --   3. Deve correr no painel Supabase → SQL Editor (utilizador com role
 --      `postgres`/owner, não revogado). O server acede com SERVICE_ROLE (que

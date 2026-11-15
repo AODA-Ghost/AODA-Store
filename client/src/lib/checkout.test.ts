@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildOrderWhatsAppMessage, buildOrderWhatsAppUrl, DEFAULT_BANK_DETAILS, formatIban, getBankDetails, getWhatsAppNumber } from "./checkout";
 
 describe("checkout público", () => {
+
   it("usa exactamente o número de WhatsApp oficial", () => {
     expect(getWhatsAppNumber()).toBe("244900000000");
   });

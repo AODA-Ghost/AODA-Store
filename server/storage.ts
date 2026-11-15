@@ -36,3 +36,7 @@ export async function paymentProofSignedUrl(key: string, expiresInSeconds = 3600
 export async function deletePaymentProof(key: string) {
   return storageDelete(paymentProofBucket, key);
 }
+
+export async function deleteProductImage(key: string) {
+  return storageDelete(storageBucket, key);
+}

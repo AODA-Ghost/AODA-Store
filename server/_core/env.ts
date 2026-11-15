@@ -70,6 +70,8 @@ export function validateServerEnvironment(env: Record<string, string | undefined
     TWILIO_CONTENT_SID_NEW_ORDER: env.TWILIO_CONTENT_SID_NEW_ORDER?.trim() || undefined,
     TWILIO_CONTENT_SID_LOW_STOCK: env.TWILIO_CONTENT_SID_LOW_STOCK?.trim() || undefined,
     TWILIO_CONTENT_SID_PROOF: env.TWILIO_CONTENT_SID_PROOF?.trim() || undefined,
+    TWILIO_CONTENT_SID_CUSTOMER_STATUS: env.TWILIO_CONTENT_SID_CUSTOMER_STATUS?.trim() || undefined,
+    ADMIN_MFA_REQUIRED: env.ADMIN_MFA_REQUIRED ?? "true",
     RATE_LIMIT_PER_MINUTE: env.RATE_LIMIT_PER_MINUTE ?? "500",
     TRUST_PROXY: env.TRUST_PROXY ?? "1",
     CORS_ALLOWED_ORIGINS: getAllowedOrigins(env.CORS_ALLOWED_ORIGINS),

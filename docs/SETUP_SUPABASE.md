@@ -15,7 +15,7 @@ Guia completo para configurar Supabase no projeto. Este documento consolida os p
 ### 2. Configurar Variáveis de Ambiente
 ```bash
 # Copiar template
-cp env.local.example .env.local
+cp .env.local.example .env.local
 
 # Editar .env.local com as credenciais de Supabase (ver exemplo abaixo)
 ```
@@ -30,7 +30,10 @@ VITE_SUPABASE_ANON_KEY=sb_publishable_REDACTED
 SUPABASE_URL=https://SEU_PROJECT.supabase.co
 SUPABASE_ANON_KEY=sb_publishable_REDACTED
 SUPABASE_SERVICE_ROLE_KEY=sb_secret_REDACTED
-DATABASE_URL=postgresql://postgres:REDACTED@\1 Variável | Origem Supabase | Exposição | Notas |
+DATABASE_URL=postgresql://postgres.SEU_PROJECT:REDACTED@aws-0-REGIAO.pooler.supabase.com:5432/postgres
+```
+
+| Variável | Origem Supabase | Exposição | Notas |
 |---|---|---|---|
 | `VITE_SUPABASE_URL` | Settings → API → Project URL | ✅ Frontend | Pública, safe no bundle |
 | `VITE_SUPABASE_ANON_KEY` | Settings → API → `anon` | ✅ Frontend | Chave de cliente, limitada por RLS |
@@ -47,8 +50,8 @@ DATABASE_URL=postgresql://postgres:REDACTED@\1 Variável | Origem Supabase | Exp
 
 ### 4. Executar Migração SQL
 - [ ] Ir para **SQL Editor** no Supabase Dashboard
-- [ ] Copiar conteúdo completo de `drizzle/0004_supabase_migration.sql`
-- [ ] Colar no SQL Editor e executar
+- [ ] Executar, por ordem, `drizzle/0004_supabase_migration.sql`, `drizzle/0005_orders_management.sql`, `drizzle/0006_categories.sql` e `drizzle/0007_admin_operations.sql`
+- [ ] Colar cada ficheiro no SQL Editor e executar
 - [ ] Verificar que todas as tabelas, funções, policies e triggers foram criados
 
 **Tabelas criadas:**
@@ -57,6 +60,11 @@ DATABASE_URL=postgresql://postgres:REDACTED@\1 Variável | Origem Supabase | Exp
 - `public.favorites` — favoritos por utilizador
 - `public.orders` — encomendas
 - `public.order_items` — itens das encomendas
+- `public.categories` — categorias editáveis
+- `public.order_status_history` — histórico de estados
+- `public.admin_audit_logs` — auditoria administrativa
+- `public.customer_notifications` — envios ao cliente
+- `public.store_settings` — regras comerciais configuráveis
 
 ### 5. Criar Primeira Conta Admin
 ```bash
@@ -68,6 +76,13 @@ update public.profiles
 set role = 'admin' 
 where email = 'seu_email@exemplo.com';
 ```
+
+### 5.1 Ativar 2FA do administrador (recomendado)
+- [ ] Iniciar sessão no estúdio e abrir **Definições → Autenticação em dois passos**
+- [ ] Ler o QR com Google Authenticator, Authy ou 1Password
+- [ ] Confirmar o código de 6 dígitos
+- [ ] Com 2FA ativo, o servidor exige uma sessão `aal2` para qualquer chamada administrativa
+- [ ] `ADMIN_MFA_REQUIRED=false` desativa temporariamente esta exigência (não recomendado em produção)
 
 ### 6. Testar Ligação Local
 ```bash

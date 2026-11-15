@@ -16,6 +16,8 @@ export type Product = {
   description: string;
   gallery?: string[];
   stock?: number;
+  lowStockThreshold?: number;
+  active?: boolean;
 };
 
 export type CatalogCategory = {

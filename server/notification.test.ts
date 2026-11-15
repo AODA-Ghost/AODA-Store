@@ -1,7 +1,7 @@
 import https from "node:https";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { notifyOwner } from "./_core/notification";
+import { notifyCustomerWhatsApp, notifyOwner, renderCustomerMessage } from "./_core/notification";
 
 const WHATSAPP_VARS = [
   "TWILIO_ACCOUNT_SID",
@@ -11,6 +11,7 @@ const WHATSAPP_VARS = [
   "TWILIO_CONTENT_SID_NEW_ORDER",
   "TWILIO_CONTENT_SID_LOW_STOCK",
   "TWILIO_CONTENT_SID_PROOF",
+  "TWILIO_CONTENT_SID_CUSTOMER_STATUS",
 ];
 
 beforeEach(() => {
@@ -101,5 +102,99 @@ describe("notifyOwner", () => {
     expect(params.get("ContentSid")).toBe("HX123");
     expect(params.get("ContentVariables")).toContain("order_number");
     expect(params.has("Body")).toBe(false);
+  });
+});
+
+describe("renderCustomerMessage", () => {
+  it("substitui todas as variáveis do modelo de estado", () => {
+    expect(renderCustomerMessage("Olá {customerName}, {orderNumber} está {status}. {customerName}!", {
+      customerName: "Ana",
+      orderNumber: "AODA-123",
+      status: "Confirmada",
+    })).toBe("Olá Ana, AODA-123 está Confirmada. Ana!");
+  });
+});
+
+describe("notifyCustomerWhatsApp", () => {
+  it("ignora telefones sem dígitos", async () => {
+    await expect(notifyCustomerWhatsApp("—", "Olá")).resolves.toEqual({ status: "skipped", error: "Cliente sem telefone válido." });
+  });
+
+  it("usa fallback para log quando o Twilio não está configurado", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await expect(notifyCustomerWhatsApp("+244 900 000 000", "Olá Ana")).resolves.toEqual({ status: "skipped", error: "Twilio não configurado no servidor." });
+    expect(info).toHaveBeenCalledWith("[Customer notification] 244900000000: Olá Ana");
+  });
+
+  it("envia texto livre sem template quando não há ContentSid de cliente", async () => {
+    process.env.TWILIO_ACCOUNT_SID = "ACxxxxxxxx";
+    process.env.TWILIO_AUTH_TOKEN = "token";
+    process.env.TWILIO_WHATSAPP_FROM = "+14155555555";
+    const requestSpy = vi.spyOn(https, "request").mockImplementation((_options, callback) => {
+      const response = new EventEmitter() as any;
+      response.statusCode = 200;
+      const request = new EventEmitter() as any;
+      request.write = vi.fn();
+      request.end = vi.fn(() => {
+        setImmediate(() => {
+          response.emit("data", Buffer.from(JSON.stringify({ sid: "SM123" })));
+          response.emit("end");
+        });
+        callback(response);
+      });
+      return request;
+    });
+
+    await expect(notifyCustomerWhatsApp("+244900000000", "Olá Ana", { orderNumber: "AODA-1", status: "Confirmada", customerName: "Ana" })).resolves.toEqual({ status: "sent" });
+    const request = requestSpy.mock.results[0]?.value as any;
+    const params = new URLSearchParams(request.write.mock.calls[0][0] as string);
+    expect(params.get("To")).toBe("whatsapp:244900000000");
+    expect(params.get("Body")).toBe("Olá Ana");
+    expect(params.has("ContentSid")).toBe(false);
+  });
+
+  it("envia template de cliente com ContentSid e variáveis quando configurado", async () => {
+    process.env.TWILIO_ACCOUNT_SID = "ACxxxxxxxx";
+    process.env.TWILIO_AUTH_TOKEN = "token";
+    process.env.TWILIO_WHATSAPP_FROM = "+14155555555";
+    process.env.TWILIO_CONTENT_SID_CUSTOMER_STATUS = "HXCLIENT";
+    const requestSpy = vi.spyOn(https, "request").mockImplementation((_options, callback) => {
+      const response = new EventEmitter() as any;
+      response.statusCode = 200;
+      const request = new EventEmitter() as any;
+      request.write = vi.fn();
+      request.end = vi.fn(() => {
+        setImmediate(() => {
+          response.emit("data", Buffer.from(JSON.stringify({ sid: "SM123" })));
+          response.emit("end");
+        });
+        callback(response);
+      });
+      return request;
+    });
+
+    await expect(notifyCustomerWhatsApp("+244900000000", "Olá Ana", { orderNumber: "AODA-1", status: "Confirmada", customerName: "Ana" })).resolves.toEqual({ status: "sent" });
+    const request = requestSpy.mock.results[0]?.value as any;
+    const params = new URLSearchParams(request.write.mock.calls[0][0] as string);
+    expect(params.get("ContentSid")).toBe("HXCLIENT");
+    expect(JSON.parse(params.get("ContentVariables") || "{}")).toMatchObject({ "1": "AODA-1", "2": "Confirmada", "3": "Ana", message: "Olá Ana" });
+    expect(params.has("Body")).toBe(false);
+  });
+
+  it("devolve failed quando o envio rebenta", async () => {
+    process.env.TWILIO_ACCOUNT_SID = "ACxxxxxxxx";
+    process.env.TWILIO_AUTH_TOKEN = "token";
+    process.env.TWILIO_WHATSAPP_FROM = "+14155555555";
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(https, "request").mockImplementation(() => {
+      const request = new EventEmitter() as any;
+      request.write = vi.fn();
+      request.end = vi.fn(() => setImmediate(() => request.emit("error", new Error("network down"))));
+      return request;
+    });
+    const result = await notifyCustomerWhatsApp("+244900000000", "Olá Ana");
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("network down");
+    expect(error).toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 import postgres from "postgres";
-import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { categories, favorites, inventoryProducts, orderItems, orders, profiles, type InventoryProduct, type Order, type OrderItem, type OrderStatus, type Profile } from "../drizzle/schema";
+import { adminAuditLogs, categories, customerNotifications, favorites, inventoryProducts, orderItems, orderStatusHistory, orders, profiles, storeSettings, type InventoryProduct, type Order, type OrderItem, type OrderStatus, type Profile, type StoreSettings } from "../drizzle/schema";
 import { aggregateRequestedQuantities } from "./inventoryUtils";
 import { canTransition } from "./orderRules";
 
@@ -43,6 +43,116 @@ export function getConnectionError() {
   return _connectionError;
 }
 async function requireDb() { const db = getDb(); if (!db) throw new Error("A base de dados não está disponível. Configure DATABASE_URL."); return db; }
+
+export const FALLBACK_STORE_SETTINGS: StoreSettings = {
+  id: 1,
+  shippingFee: 1800,
+  freeShippingThreshold: 0,
+  defaultLowStockThreshold: 5,
+  maxItemQuantity: 20,
+  maxItemsPerOrder: 30,
+  bankName: "Banco Atlântico",
+  bankAccountHolder: "Stefanio Elisandro Suluka Costa",
+  bankAccountNumber: "",
+  bankIban: "AO06005500005258779510183",
+  bankInstructions: "Usa o número da encomenda como referência.",
+  supportEmail: "",
+  supportPhone: "",
+  transferEnabled: true,
+  codEnabled: true,
+  customerNotificationsEnabled: true,
+  orderStatusTemplate: "Olá {customerName}, a tua encomenda {orderNumber} passou para {status}. Obrigado pela confiança na AODA.",
+  updatedAt: new Date(0),
+  updatedById: null,
+};
+
+export type StoreSettingsInput = Partial<Omit<StoreSettings, "id" | "updatedAt" | "updatedById">>;
+
+async function ensureStoreSettingsRow(db: Db) {
+  await db.insert(storeSettings).values({ id: 1 }).onConflictDoNothing({ target: storeSettings.id });
+}
+
+async function loadStoreSettings(q: AnyQuery): Promise<StoreSettings> {
+  const rows = await q.select().from(storeSettings).where(eq(storeSettings.id, 1)).limit(1);
+  return rows[0] ?? FALLBACK_STORE_SETTINGS;
+}
+
+export async function getStoreSettings() {
+  const db = await requireDb();
+  await ensureStoreSettingsRow(db);
+  return loadStoreSettings(db);
+}
+
+export async function getPublicStoreSettings() {
+  const settings = await getStoreSettings();
+  return {
+    shippingFee: settings.shippingFee,
+    freeShippingThreshold: settings.freeShippingThreshold,
+    defaultLowStockThreshold: settings.defaultLowStockThreshold,
+    maxItemQuantity: settings.maxItemQuantity,
+    maxItemsPerOrder: settings.maxItemsPerOrder,
+    bankName: settings.bankName,
+    bankAccountHolder: settings.bankAccountHolder,
+    bankAccountNumber: settings.bankAccountNumber,
+    bankIban: settings.bankIban,
+    bankInstructions: settings.bankInstructions,
+    supportEmail: settings.supportEmail,
+    supportPhone: settings.supportPhone,
+    transferEnabled: settings.transferEnabled,
+    codEnabled: settings.codEnabled,
+  };
+}
+
+export async function updateStoreSettings(input: StoreSettingsInput, actor: Profile | null) {
+  const db = await requireDb();
+  await ensureStoreSettingsRow(db);
+  const current = await loadStoreSettings(db);
+  if (!(input.transferEnabled ?? current.transferEnabled) && !(input.codEnabled ?? current.codEnabled)) {
+    throw new Error("Ativa pelo menos um método de pagamento.");
+  }
+  const updated = await db.update(storeSettings).set({
+    ...input,
+    updatedAt: new Date(),
+    updatedById: actor?.id ?? null,
+  }).where(eq(storeSettings.id, 1)).returning();
+  return updated[0] ?? FALLBACK_STORE_SETTINGS;
+}
+
+export type AuditLogInput = {
+  action: string;
+  entityType: string;
+  entityId?: string | null;
+  metadata?: Record<string, unknown> | null;
+};
+
+export async function recordAuditLog(actor: Profile | null, input: AuditLogInput) {
+  const db = getDb();
+  if (!db) return;
+  try {
+    await db.insert(adminAuditLogs).values({
+      actorId: actor?.id ?? null,
+      actorName: actor?.name ?? null,
+      actorEmail: actor?.email ?? null,
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId ?? null,
+      metadata: input.metadata ? JSON.stringify(input.metadata) : null,
+    });
+  } catch (error) {
+    console.error("[Audit] Não foi possível registar a ação:", error);
+  }
+}
+
+export async function listAuditLogs(input: { page?: number; limit?: number } = {}) {
+  const db = await requireDb();
+  const page = Math.max(1, Math.trunc(input.page ?? 1));
+  const limit = Math.min(100, Math.max(1, Math.trunc(input.limit ?? 50)));
+  const [rows, counts] = await Promise.all([
+    db.select().from(adminAuditLogs).orderBy(desc(adminAuditLogs.createdAt)).limit(limit).offset((page - 1) * limit),
+    db.select({ count: sql<number>`count(*)::int` }).from(adminAuditLogs),
+  ]);
+  return { logs: rows, total: counts[0]?.count ?? 0, page, limit };
+}
 
 type SeedProduct = { externalId: string; name: string; category: string; image: string; price: number; stock: number; tag?: string; description?: string; colors?: string[]; sizes?: string[] };
 const seed = (product: SeedProduct) => ({ ...product, tag: product.tag || "AODA", description: product.description || `Peça AODA — ${product.name}.`, galleryJson: JSON.stringify([product.image]), colorsJson: JSON.stringify(product.colors || ["AODA"]), sizesJson: JSON.stringify(product.sizes || ["Único"]) });
@@ -95,7 +205,7 @@ export async function updateProfile(input: { id: string; name?: string; email?: 
   return result[0] ?? (await upsertProfile({ id: input.id, name: nextName, email: nextEmail, role: input.role || previous.role || "client" })); }
 export async function getProfile(id: string) { const db = getDb(); if (!db) return undefined; return (await db.select().from(profiles).where(eq(profiles.id, id)).limit(1))[0]; }
 function parseStringArray(value: string | null, fallback: string[]) { try { const parsed: unknown = value ? JSON.parse(value) : fallback; return Array.isArray(parsed) && parsed.every(item => typeof item === "string") ? parsed : fallback; } catch { return fallback; } }
-function serializeProduct(product: InventoryProduct) { return { id: product.id, externalId: product.externalId, name: product.name, category: product.category, categoryId: product.categoryId, image: product.image || "/aoda-favicon.png", gallery: parseStringArray(product.galleryJson, product.image ? [product.image] : []), tag: product.tag, description: product.description, colors: parseStringArray(product.colorsJson, ["AODA"]), sizes: parseStringArray(product.sizesJson, ["Único"]), price: product.price, stock: product.stock, lowStockThreshold: product.lowStockThreshold }; }
+function serializeProduct(product: InventoryProduct) { return { id: product.id, externalId: product.externalId, name: product.name, category: product.category, categoryId: product.categoryId, image: product.image || "/aoda-favicon.png", gallery: parseStringArray(product.galleryJson, product.image ? [product.image] : []), tag: product.tag, description: product.description, colors: parseStringArray(product.colorsJson, ["AODA"]), sizes: parseStringArray(product.sizesJson, ["Único"]), price: product.price, stock: product.stock, lowStockThreshold: product.lowStockThreshold, active: product.active }; }
 export type CatalogProductInput = { name: string; category: string; image: string; gallery: string[]; tag: string; description: string; colors: string[]; sizes: string[]; price: number; stock: number; lowStockThreshold?: number };
 function fallbackCatalogProducts() {
   return inventorySeed.map((product, index) => ({
@@ -192,6 +302,16 @@ export async function updateCategory(id: string, input: Partial<CategoryInput>) 
   }
   return updated[0];
 }
+
+export async function deleteCategory(id: string) {
+  const db = await requireDb();
+  const current = (await db.select().from(categories).where(eq(categories.id, id)).limit(1))[0];
+  if (!current) throw new Error("Categoria não encontrada.");
+  const products = (await db.select({ id: inventoryProducts.id }).from(inventoryProducts).where(eq(inventoryProducts.categoryId, id)).limit(1))[0];
+  if (products) throw new Error("Esta categoria ainda tem peças associadas. Move-as ou arquiva a categoria em vez de eliminar.");
+  await db.delete(categories).where(eq(categories.id, id));
+  return current;
+}
 export async function ensureInventorySeed() { const db = getDb(); if (!db) return; try { await ensureCategorySeed(); } catch (error) { console.warn("[Categories] Seed indisponível:", error); } for (const product of inventorySeed) await db.insert(inventoryProducts).values(product).onConflictDoUpdate({ target: inventoryProducts.externalId, set: { name: product.name, category: product.category, image: product.image, galleryJson: product.galleryJson, tag: product.tag, description: product.description, colorsJson: product.colorsJson, sizesJson: product.sizesJson, price: product.price } }); try { await syncInventoryCategoryLinks(db); } catch (error) { console.warn("[Categories] Ligação de produtos indisponível:", error); } }
 export async function listInventory() {
   try {
@@ -207,10 +327,34 @@ export async function listInventory() {
     throw error;
   }
 }
+export async function listInventoryForAdmin() { await ensureInventorySeed(); const db = await requireDb(); return (await db.select().from(inventoryProducts).orderBy(asc(inventoryProducts.category), asc(inventoryProducts.name))).map(serializeProduct); }
 export async function listLowStock() { await ensureInventorySeed(); const db = await requireDb(); return (await db.select().from(inventoryProducts).where(and(eq(inventoryProducts.active, true), lte(inventoryProducts.stock, inventoryProducts.lowStockThreshold)))).map(serializeProduct); }
-export async function createInventoryProduct(input: CatalogProductInput) { const db = await requireDb(); const externalId = `aoda-${input.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 90)}-${crypto.randomUUID().slice(0, 6)}`; const categoryId = await resolveCategoryId(db, input.category).catch(() => null); await db.insert(inventoryProducts).values({ externalId, name: input.name, category: input.category, categoryId, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold || 5 }); return externalId; }
-export async function updateInventoryProduct(externalId: string, input: CatalogProductInput) { const db = await requireDb(); const categoryId = await resolveCategoryId(db, input.category).catch(() => null); const result = await db.update(inventoryProducts).set({ name: input.name, category: input.category, categoryId, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold || 5, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id }); if (!result.length) throw new Error("A peça não existe no inventário do estúdio."); }
+export async function createInventoryProduct(input: CatalogProductInput) { const db = await requireDb(); const settings = await getStoreSettings(); const externalId = `aoda-${input.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 90)}-${crypto.randomUUID().slice(0, 6)}`; const categoryId = await resolveCategoryId(db, input.category).catch(() => null); await db.insert(inventoryProducts).values({ externalId, name: input.name, category: input.category, categoryId, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold ?? settings.defaultLowStockThreshold }); return externalId; }
+export async function updateInventoryProduct(externalId: string, input: CatalogProductInput) { const db = await requireDb(); const settings = await getStoreSettings(); const categoryId = await resolveCategoryId(db, input.category).catch(() => null); const result = await db.update(inventoryProducts).set({ name: input.name, category: input.category, categoryId, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold ?? settings.defaultLowStockThreshold, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id }); if (!result.length) throw new Error("A peça não existe no inventário do estúdio."); }
 export async function setInventoryStock(externalId: string, stock: number) { const db = await requireDb(); const result = await db.update(inventoryProducts).set({ stock, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id }); if (!result.length) throw new Error("A peça não existe no inventário do estúdio."); }
+
+export async function setInventoryActive(externalId: string, active: boolean) {
+  const db = await requireDb();
+  const result = await db.update(inventoryProducts).set({ active, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id, name: inventoryProducts.name });
+  if (!result.length) throw new Error("A peça não existe no inventário do estúdio.");
+  return result[0];
+}
+
+export async function deleteInventoryProduct(externalId: string) {
+  const db = await requireDb();
+  const product = (await db.select({ id: inventoryProducts.id, name: inventoryProducts.name, image: inventoryProducts.image, galleryJson: inventoryProducts.galleryJson }).from(inventoryProducts).where(eq(inventoryProducts.externalId, externalId)).limit(1))[0];
+  if (!product) throw new Error("A peça não existe no inventário do estúdio.");
+  const usedInOrders = (await db.select({ id: orderItems.id }).from(orderItems).where(eq(orderItems.inventoryProductId, product.id)).limit(1))[0];
+  if (usedInOrders) throw new Error("Esta peça já faz parte de encomendas. Arquiva-a em vez de eliminar para preservar o histórico.");
+  await db.delete(inventoryProducts).where(eq(inventoryProducts.id, product.id));
+  return product;
+}
+
+export async function isProductImageReferenced(url: string) {
+  const db = await requireDb();
+  const rows = await db.select({ id: inventoryProducts.id }).from(inventoryProducts).where(or(eq(inventoryProducts.image, url), sql`${inventoryProducts.galleryJson} like ${`%${url}%`}`)).limit(1);
+  return rows.length > 0;
+}
 export async function listFavorites(userId: string) { const db = await requireDb(); const rows = await db.select({ externalId: inventoryProducts.externalId }).from(favorites).innerJoin(inventoryProducts, eq(favorites.productId, inventoryProducts.id)).where(eq(favorites.userId, userId)); return rows.map(row => row.externalId); }
 export async function toggleFavorite(userId: string, externalId: string) { const db = await requireDb(); const product = (await db.select({ id: inventoryProducts.id }).from(inventoryProducts).where(eq(inventoryProducts.externalId, externalId)).limit(1))[0]; if (!product) throw new Error("Produto não encontrado."); const existing = (await db.select({ id: favorites.id }).from(favorites).where(and(eq(favorites.userId, userId), eq(favorites.productId, product.id))).limit(1))[0]; if (existing) await db.delete(favorites).where(eq(favorites.id, existing.id)); else await db.insert(favorites).values({ userId, productId: product.id }); return listFavorites(userId); }
 export type OrderRequest = { paymentMethod: "transfer" | "cod"; customerName: string; customerEmail: string; customerPhone: string; shippingAddress: string; province: string; municipality: string; idempotencyKey?: string; items: { externalId: string; quantity: number; selectedSize: string; selectedColor: string }[] };
@@ -218,6 +362,13 @@ export type OrderRequest = { paymentMethod: "transfer" | "cod"; customerName: st
 const idempotencyCache = new Map<string, { orderId: string; orderNumber: string; subtotal: number; shippingFee: number; total: number; newlyLowStock: { name: string; stock: number }[]; inserted: boolean; expiresAt: number }>();
 
 export async function createOrderWithInventory(userId: string | null, input: OrderRequest) { await ensureInventorySeed(); const db = await requireDb(); const requested = aggregateRequestedQuantities(input.items); if (!requested.length) throw new Error("A encomenda não contém produtos.");
+  await ensureStoreSettingsRow(db);
+  const settings = await loadStoreSettings(db);
+  if (requested.length > settings.maxItemsPerOrder) throw new Error(`Uma encomenda pode ter no máximo ${settings.maxItemsPerOrder} peças distintas.`);
+  const overLimit = requested.find(line => line.quantity > settings.maxItemQuantity);
+  if (overLimit) throw new Error(`Cada peça pode ter no máximo ${settings.maxItemQuantity} unidades por encomenda.`);
+  if (input.paymentMethod === "transfer" && !settings.transferEnabled) throw new Error("O pagamento por transferência está indisponível neste momento.");
+  if (input.paymentMethod === "cod" && !settings.codEnabled) throw new Error("O pagamento na entrega está indisponível neste momento.");
   const idempotencyKey = input.idempotencyKey?.trim();
   if (idempotencyKey) {
     const cached = idempotencyCache.get(idempotencyKey.toLowerCase());
@@ -248,7 +399,7 @@ export async function createOrderWithInventory(userId: string | null, input: Ord
         if (!result.length) throw new Error(`${product.name} já não tem stock suficiente.`);
       }
       const subtotal = requested.reduce((sum, line) => sum + (byId.get(line.externalId)?.price || 0) * line.quantity, 0);
-      const shippingFee = 1800;
+      const shippingFee = settings.freeShippingThreshold > 0 && subtotal >= settings.freeShippingThreshold ? 0 : settings.shippingFee;
       const orderNumber = `AODA-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
       const inserted = await tx.insert(orders).values({ orderNumber, userId, idempotencyKey: idempotencyKey?.toLowerCase() || null, paymentMethod: input.paymentMethod, customerName: input.customerName, customerEmail: input.customerEmail, customerPhone: input.customerPhone, shippingAddress: input.shippingAddress, province: input.province, municipality: input.municipality, subtotal, shippingFee, total: subtotal + shippingFee }).returning({ id: orders.id });
       const orderId = inserted[0].id;
@@ -304,7 +455,7 @@ async function loadOrderItems(q: AnyQuery, orderIds: string[]) {
   return map;
 }
 
-export type OrderListInput = { page?: number; limit?: number; status?: OrderStatus };
+export type OrderListInput = { page?: number; limit?: number; status?: OrderStatus; search?: string; from?: string; to?: string };
 
 export async function listOrdersForUser(userId: string) {
   const db = await requireDb();
@@ -313,11 +464,36 @@ export async function listOrdersForUser(userId: string) {
   return rows.map(order => serializeOrder(order, items.get(order.id) ?? []));
 }
 
+function endOfDay(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T23:59:59.999Z`) : new Date(value);
+}
+
 export async function listOrdersForAdmin(input: OrderListInput = {}) {
   const db = await requireDb();
   const page = Math.max(1, Math.trunc(input.page ?? 1));
   const limit = Math.min(100, Math.max(1, Math.trunc(input.limit ?? 30)));
-  const where = input.status ? eq(orders.status, input.status) : undefined;
+  const conditions: SQL[] = [];
+  if (input.status) conditions.push(eq(orders.status, input.status));
+  const search = input.search?.trim();
+  if (search) {
+    const term = `%${search}%`;
+    const searchCondition = or(
+      ilike(orders.orderNumber, term),
+      ilike(orders.customerName, term),
+      ilike(orders.customerEmail, term),
+      ilike(orders.customerPhone, term),
+    );
+    if (searchCondition) conditions.push(searchCondition);
+  }
+  if (input.from) {
+    const from = new Date(input.from);
+    if (!Number.isNaN(from.getTime())) conditions.push(gte(orders.createdAt, from));
+  }
+  if (input.to) {
+    const to = endOfDay(input.to);
+    if (!Number.isNaN(to.getTime())) conditions.push(lte(orders.createdAt, to));
+  }
+  const where = conditions.length ? and(...conditions) : undefined;
   const [rows, counts] = await Promise.all([
     db.select().from(orders).where(where).orderBy(desc(orders.createdAt)).limit(limit).offset((page - 1) * limit),
     db.select({ count: sql<number>`count(*)::int` }).from(orders).where(where),
@@ -342,19 +518,51 @@ export async function getOrderStats() {
   const [row] = await db.select({
     totalOrders: sql<number>`count(*)::int`,
     pendingOrders: sql<number>`count(*) filter (where status = 'pending')::int`,
+    cancelledOrders: sql<number>`count(*) filter (where status = 'cancelled')::int`,
+    completedOrders: sql<number>`count(*) filter (where status = 'delivered')::int`,
     totalRevenue: sql<number>`coalesce(sum(case when status <> 'cancelled' then total else 0 end), 0)::int`,
     monthlyRevenue: sql<number>`coalesce(sum(case when status <> 'cancelled' and created_at >= date_trunc('month', current_date) then total else 0 end), 0)::int`,
+    paidOrders: sql<number>`count(*) filter (where status <> 'cancelled')::int`,
   }).from(orders);
 
+  const [revenueByMonth, topProducts] = await Promise.all([
+    db.select({
+      month: sql<string>`to_char(date_trunc('month', ${orders.createdAt}), 'YYYY-MM')`,
+      revenue: sql<number>`coalesce(sum(${orders.total}), 0)::int`,
+      orders: sql<number>`count(*)::int`,
+    }).from(orders)
+      .where(and(sql`${orders.status} <> 'cancelled'`, gte(orders.createdAt, sql`date_trunc('month', current_date) - interval '5 months'`)))
+      .groupBy(sql`date_trunc('month', ${orders.createdAt})`)
+      .orderBy(sql`date_trunc('month', ${orders.createdAt})`),
+    db.select({
+      name: orderItems.productName,
+      quantity: sql<number>`sum(${orderItems.quantity})::int`,
+      revenue: sql<number>`sum(${orderItems.quantity} * ${orderItems.unitPrice})::int`,
+    }).from(orderItems)
+      .innerJoin(orders, eq(orderItems.orderId, orders.id))
+      .where(sql`${orders.status} <> 'cancelled'`)
+      .groupBy(orderItems.productName)
+      .orderBy(desc(sql`sum(${orderItems.quantity} * ${orderItems.unitPrice})`))
+      .limit(5),
+  ]);
+
+  const paidOrders = Number(row?.paidOrders ?? 0);
+  const totalRevenue = Number(row?.totalRevenue ?? 0);
   return {
     totalOrders: Number(row?.totalOrders ?? 0),
     pendingOrders: Number(row?.pendingOrders ?? 0),
-    totalRevenue: Number(row?.totalRevenue ?? 0),
+    cancelledOrders: Number(row?.cancelledOrders ?? 0),
+    completedOrders: Number(row?.completedOrders ?? 0),
+    totalRevenue,
     monthlyRevenue: Number(row?.monthlyRevenue ?? 0),
+    averageOrderValue: paidOrders > 0 ? Math.round(totalRevenue / paidOrders) : 0,
+    paidOrders,
+    revenueByMonth: revenueByMonth.map((item) => ({ month: item.month, revenue: Number(item.revenue), orders: Number(item.orders) })),
+    topProducts: topProducts.map((item) => ({ name: item.name, quantity: Number(item.quantity), revenue: Number(item.revenue) })),
   };
 }
 
-export async function updateOrderStatus(orderId: string, nextStatus: OrderStatus) {
+export async function updateOrderStatus(orderId: string, nextStatus: OrderStatus, actor: Profile | null = null, note?: string | null) {
   const db = await requireDb();
   return db.transaction(async tx => {
     const current = (await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1).for("update"))[0];
@@ -367,6 +575,109 @@ export async function updateOrderStatus(orderId: string, nextStatus: OrderStatus
       }
     }
     const updated = (await tx.update(orders).set({ status: nextStatus, updatedAt: new Date() }).where(eq(orders.id, orderId)).returning())[0];
+    await tx.insert(orderStatusHistory).values({
+      orderId,
+      fromStatus: current.status,
+      toStatus: nextStatus,
+      changedById: actor?.id ?? null,
+      changedByName: actor?.name ?? null,
+      note: note?.trim() || null,
+    });
     return serializeOrder(updated, items);
   });
+}
+
+export async function listOrderStatusHistory(orderId: string) {
+  const db = await requireDb();
+  return db.select().from(orderStatusHistory).where(eq(orderStatusHistory.orderId, orderId)).orderBy(asc(orderStatusHistory.createdAt));
+}
+
+export type CustomerNotificationInput = {
+  orderId?: string | null;
+  channel?: string;
+  recipient: string;
+  templateKey?: string | null;
+  status: string;
+  message: string;
+  error?: string | null;
+  createdById?: string | null;
+};
+
+export async function logCustomerNotification(input: CustomerNotificationInput) {
+  const db = getDb();
+  if (!db) return null;
+  try {
+    const inserted = await db.insert(customerNotifications).values({
+      orderId: input.orderId ?? null,
+      channel: input.channel ?? "whatsapp",
+      recipient: input.recipient,
+      templateKey: input.templateKey ?? null,
+      status: input.status,
+      message: input.message,
+      error: input.error ?? null,
+      createdById: input.createdById ?? null,
+    }).returning();
+    return inserted[0] ?? null;
+  } catch (error) {
+    console.error("[Customer notification] Não foi possível registar o envio:", error);
+    return null;
+  }
+}
+
+export async function listCustomerNotifications(orderId: string) {
+  const db = await requireDb();
+  return db.select().from(customerNotifications).where(eq(customerNotifications.orderId, orderId)).orderBy(desc(customerNotifications.createdAt));
+}
+
+export async function listProfilesForAdmin(input: { search?: string; role?: "client" | "admin"; page?: number; limit?: number } = {}) {
+  const db = await requireDb();
+  const page = Math.max(1, Math.trunc(input.page ?? 1));
+  const limit = Math.min(100, Math.max(1, Math.trunc(input.limit ?? 30)));
+  const conditions: SQL[] = [];
+  const search = input.search?.trim();
+  if (search) {
+    const term = `%${search}%`;
+    const searchCondition = or(ilike(profiles.name, term), ilike(profiles.email, term));
+    if (searchCondition) conditions.push(searchCondition);
+  }
+  if (input.role) conditions.push(eq(profiles.role, input.role));
+  const where = conditions.length ? and(...conditions) : undefined;
+  const [rows, counts] = await Promise.all([
+    db.select({
+      id: profiles.id,
+      name: profiles.name,
+      email: profiles.email,
+      role: profiles.role,
+      avatarUrl: profiles.avatarUrl,
+      createdAt: profiles.createdAt,
+      orderCount: sql<number>`(select count(*) from "orders" where "orders"."user_id" = ${profiles.id})::int`,
+      totalSpent: sql<number>`(select coalesce(sum("orders"."total"), 0) from "orders" where "orders"."user_id" = ${profiles.id} and "orders"."status" <> 'cancelled')::int`,
+      lastOrderAt: sql<string | null>`(select max("orders"."created_at")::text from "orders" where "orders"."user_id" = ${profiles.id})`,
+    }).from(profiles).where(where).orderBy(desc(profiles.createdAt)).limit(limit).offset((page - 1) * limit),
+    db.select({ count: sql<number>`count(*)::int` }).from(profiles).where(where),
+  ]);
+  return {
+    profiles: rows.map((profile) => ({
+      ...profile,
+      orderCount: Number(profile.orderCount),
+      totalSpent: Number(profile.totalSpent),
+      lastOrderAt: profile.lastOrderAt ? new Date(profile.lastOrderAt) : null,
+    })),
+    total: counts[0]?.count ?? 0,
+    page,
+    limit,
+  };
+}
+
+export async function setProfileRole(profileId: string, role: "client" | "admin", actor: Profile | null) {
+  const db = await requireDb();
+  const target = (await db.select().from(profiles).where(eq(profiles.id, profileId)).limit(1))[0];
+  if (!target) throw new Error("Utilizador não encontrado.");
+  if (actor?.id === profileId && role !== "admin") throw new Error("Não podes remover o teu próprio acesso de administrador.");
+  if (role === "client" && target.role === "admin") {
+    const admins = await db.select({ count: sql<number>`count(*)::int` }).from(profiles).where(eq(profiles.role, "admin"));
+    if (Number(admins[0]?.count ?? 0) <= 1) throw new Error("Tem de existir pelo menos um administrador ativo.");
+  }
+  const updated = await db.update(profiles).set({ role, updatedAt: new Date() }).where(eq(profiles.id, profileId)).returning();
+  return updated[0];
 }
