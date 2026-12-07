@@ -5,16 +5,13 @@ import { httpBatchLink } from "@trpc/client";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
-import { supabase } from "@/lib/supabase";
 import "./index.css";
 
 const queryClient = new QueryClient();
 
-const redirectToLoginIfUnauthorized = async (error: unknown) => {
+const redirectToLoginIfUnauthorized = (error: unknown) => {
   if (typeof window === "undefined") return;
-
-  const { data } = await supabase?.auth.getSession() ?? { data: { session: null } };
-  if (!shouldRedirectToLogin(error, window.location.pathname, Boolean(data.session))) return;
+  if (!shouldRedirectToLogin(error, window.location.pathname)) return;
 
   window.location.href = "/login";
 };
@@ -22,7 +19,7 @@ const redirectToLoginIfUnauthorized = async (error: unknown) => {
 queryClient.getQueryCache().subscribe(event => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.query.state.error;
-    void redirectToLoginIfUnauthorized(error);
+    redirectToLoginIfUnauthorized(error);
     console.error("[API Query Error]", error);
   }
 });
@@ -30,7 +27,7 @@ queryClient.getQueryCache().subscribe(event => {
 queryClient.getMutationCache().subscribe(event => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.mutation.state.error;
-    void redirectToLoginIfUnauthorized(error);
+    redirectToLoginIfUnauthorized(error);
     console.error("[API Mutation Error]", error);
   }
 });
@@ -40,10 +37,6 @@ const trpcClient = trpc.createClient({
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
-      async headers() {
-        const { data } = await supabase?.auth.getSession() ?? { data: { session: null } };
-        return data.session?.access_token ? { Authorization: `Bearer ${data.session.access_token}` } : {};
-      },
       fetch(input, init) {
         return globalThis.fetch(input, {
           ...(init ?? {}),

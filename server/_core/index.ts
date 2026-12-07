@@ -7,6 +7,8 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { validateServerEnvironment } from "./env";
 import { createRateLimiter } from "./rateLimit";
+import { proofFilePath, publicUploadsDir, verifyProofToken } from "../storage";
+import { bootstrapAdminFromEnv } from "../bootstrap";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,8 +31,8 @@ async function startServer() {
   logger.info("[Server Init]", {
     isProduction,
     hasDatabaseUrl: Boolean(env.DATABASE_URL),
-    hasSupabaseUrl: Boolean(env.SUPABASE_URL),
-    hasServiceRoleKey: Boolean(env.SUPABASE_SERVICE_ROLE_KEY),
+    hasSessionSecret: Boolean(env.SESSION_SECRET),
+    uploadsDir: env.UPLOADS_DIR,
   });
 
   app.disable("x-powered-by");
@@ -72,6 +74,25 @@ async function startServer() {
     next();
   });
 
+  app.use("/uploads", express.static(publicUploadsDir(), { maxAge: "1y", immutable: true, fallthrough: false }));
+
+  app.get("/api/proofs/:token", async (req, res) => {
+    const key = await verifyProofToken(req.params.token);
+    if (!key) {
+      res.status(404).json({ message: "Comprovativo não encontrado." });
+      return;
+    }
+
+    try {
+      res.setHeader("Cache-Control", "private, no-store");
+      res.sendFile(proofFilePath(key), (error) => {
+        if (error && !res.headersSent) res.status(404).end();
+      });
+    } catch {
+      res.status(404).json({ message: "Comprovativo não encontrado." });
+    }
+  });
+
   app.use("/api/trpc", (req, res, next) => {
     const isProofUpload = req.originalUrl.includes("orders.uploadProof");
     const parser = express.json({ limit: isProofUpload ? "8mb" : "12mb" });
@@ -93,6 +114,8 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
+  await bootstrapAdminFromEnv();
+
   const port = Number(env.PORT || 3001);
   server.listen(port, "0.0.0.0", () => {
     logger.info(`Server running on http://localhost:${port}/`);
@@ -100,10 +123,6 @@ async function startServer() {
     if (!env.DATABASE_URL) {
       logger.warn("DATABASE_URL não configurado");
       logger.warn("Banco de dados indisponível");
-    }
-    if (!env.SUPABASE_SERVICE_ROLE_KEY) {
-      logger.warn("SUPABASE_SERVICE_ROLE_KEY não configurado");
-      logger.warn("Admin operations will not work");
     }
   });
 }

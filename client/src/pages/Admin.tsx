@@ -3,10 +3,8 @@ import { BarChart3, Box, ChevronRight, LayoutDashboard, LockKeyhole, ScrollText,
 import { useState } from "react";
 import { Link, Redirect } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { useSession } from "@/contexts/SessionContext";
 import { aodaAsset } from "@/lib/assets";
 import { toast } from "sonner";
-import { MfaChallenge } from "@/components/admin/MfaChallenge";
 import Dashboard from "./admin/Dashboard";
 import Products from "./admin/Products";
 import Categories from "./admin/Categories";
@@ -30,11 +28,9 @@ const nav = [
 
 export default function Admin() {
   const { user, loading, isAuthenticated, logout } = useAuth();
-  const { mfa, refreshMfa } = useSession();
   if (loading) return <AdminAccess title="A preparar o estúdio." message="Estamos a confirmar o teu perfil AODA." onLogout={logout} />;
   if (!isAuthenticated) return <Redirect to="/login" />;
   if (user?.role !== "admin") return <AdminAccess title="Este é um perfil Cliente." message="O teu perfil pode guardar peças e comprar. A gestão do catálogo está reservada ao administrador." onLogout={logout} />;
-  if (mfa.required) return <MfaChallenge onVerified={refreshMfa} />;
   return <AdminWorkspace logout={logout} adminName={user.name} />;
 }
 
@@ -47,7 +43,7 @@ function AdminAccess({ title, message, onLogout }: { title: string; message: str
         <h1>{title}</h1>
         <p>{message}</p>
         <p style={{ marginTop: "0.5rem", opacity: 0.8 }}>
-          O acesso de gestão é atribuído no Supabase através do perfil em <strong>public.profiles</strong>, com <strong>role = 'admin'</strong>. Se o teu email ainda não tiver essa role, o estúdio continua bloqueado até a conta ser promovida.
+          O acesso de gestão é atribuído na base de dados através do perfil em <strong>public.profiles</strong>, com <strong>role = 'admin'</strong>. Se o teu email ainda não tiver essa role, o estúdio continua bloqueado até a conta ser promovida.
         </p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Link href="/account" className="button button-dark">Ir para a minha conta <ChevronRight size={17} /></Link>

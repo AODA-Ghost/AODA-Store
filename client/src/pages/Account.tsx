@@ -59,7 +59,7 @@ export default function Account() {
     },
   });
   const saved = products.filter((product) => favorites.includes(product.id));
-  const firstName = useMemo(() => profile?.name?.split(" ")[0] || user?.user_metadata?.name?.split(" ")[0] || "AODA", [profile, user]);
+  const firstName = useMemo(() => profile?.name?.split(" ")[0] || user?.name?.split(" ")[0] || "AODA", [profile, user]);
   const customerEmail = profile?.email || user?.email || "";
 
   const handleProofUpload = async (orderId: string, file: File | null) => {
@@ -87,7 +87,7 @@ export default function Account() {
   };
 
   const openEditor = () => {
-    setDraftName(profile?.name ?? user?.user_metadata?.name ?? "");
+    setDraftName(profile?.name ?? user?.name ?? "");
     setIsEditing(true);
   };
 

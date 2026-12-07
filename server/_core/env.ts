@@ -59,10 +59,8 @@ export function validateServerEnvironment(env: Record<string, string | undefined
     NODE_ENV: env.NODE_ENV ?? "development",
     PORT: env.PORT ?? "3001",
     DATABASE_URL: env.DATABASE_URL?.trim() || undefined,
-    SUPABASE_URL: env.SUPABASE_URL?.trim() || env.VITE_SUPABASE_URL?.trim() || undefined,
-    SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY?.trim() || env.VITE_SUPABASE_ANON_KEY?.trim() || undefined,
-    SUPABASE_SERVICE_ROLE_KEY: env.SUPABASE_SERVICE_ROLE_KEY?.trim() || undefined,
-    SUPABASE_STORAGE_BUCKET: env.SUPABASE_STORAGE_BUCKET?.trim() || "product-images",
+    SESSION_SECRET: env.SESSION_SECRET?.trim() || undefined,
+    UPLOADS_DIR: env.UPLOADS_DIR?.trim() || "uploads",
     TWILIO_ACCOUNT_SID: env.TWILIO_ACCOUNT_SID?.trim() || undefined,
     TWILIO_AUTH_TOKEN: env.TWILIO_AUTH_TOKEN?.trim() || undefined,
     TWILIO_WHATSAPP_FROM: env.TWILIO_WHATSAPP_FROM?.trim()?.replace(/^whatsapp:/, "") || undefined,
@@ -85,6 +83,10 @@ export function validateServerEnvironment(env: Record<string, string | undefined
     throw new Error("Missing required environment variable: CORS_ALLOWED_ORIGINS");
   }
 
+  if (normalized.NODE_ENV === "production" && (!normalized.SESSION_SECRET || normalized.SESSION_SECRET.length < 32)) {
+    throw new Error("Missing required environment variable: SESSION_SECRET (min. 32 caracteres)");
+  }
+
   if (normalized.DATABASE_URL) {
     try {
       const parsed = new URL(normalized.DATABASE_URL);
@@ -94,10 +96,6 @@ export function validateServerEnvironment(env: Record<string, string | undefined
     } catch {
       throw new Error("DATABASE_URL must be a valid PostgreSQL URL");
     }
-  }
-
-  if (normalized.SUPABASE_URL && !/^https?:\/\//.test(normalized.SUPABASE_URL)) {
-    throw new Error("SUPABASE_URL must be a valid URL");
   }
 
   return normalized;

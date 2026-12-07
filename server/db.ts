@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { adminAuditLogs, categories, customerNotifications, favorites, inventoryProducts, orderItems, orderStatusHistory, orders, profiles, storeSettings, type InventoryProduct, type Order, type OrderItem, type OrderStatus, type Profile, type StoreSettings } from "../drizzle/schema";
+import { adminAuditLogs, categories, customerNotifications, favorites, inventoryProducts, orderItems, orderStatusHistory, orders, profiles, storeSettings, userCredentials, type InventoryProduct, type Order, type OrderItem, type OrderStatus, type Profile, type StoreSettings } from "../drizzle/schema";
 import { aggregateRequestedQuantities } from "./inventoryUtils";
 import { canTransition } from "./orderRules";
 
@@ -204,6 +205,72 @@ export async function updateProfile(input: { id: string; name?: string; email?: 
   const result = await db.update(profiles).set({ name: nextName, email: nextEmail, avatarUrl: nextAvatar, role: input.role || previous.role || "client", updatedAt: new Date() }).where(eq(profiles.id, input.id)).returning();
   return result[0] ?? (await upsertProfile({ id: input.id, name: nextName, email: nextEmail, role: input.role || previous.role || "client" })); }
 export async function getProfile(id: string) { const db = getDb(); if (!db) return undefined; return (await db.select().from(profiles).where(eq(profiles.id, id)).limit(1))[0]; }
+
+export async function getProfileByEmail(email: string) {
+  const db = getDb();
+  if (!db) return undefined;
+  const normalized = email.trim().toLowerCase();
+  return (await db.select().from(profiles).where(sql`lower(${profiles.email}) = ${normalized}`).limit(1))[0];
+}
+
+export async function getCredentialsByEmail(email: string) {
+  const db = getDb();
+  if (!db) return undefined;
+  const normalized = email.trim().toLowerCase();
+  const rows = await db
+    .select({ profile: profiles, passwordHash: userCredentials.passwordHash })
+    .from(userCredentials)
+    .innerJoin(profiles, eq(profiles.id, userCredentials.userId))
+    .where(sql`lower(${profiles.email}) = ${normalized}`)
+    .limit(1);
+  return rows[0];
+}
+
+export async function createProfileWithPassword(input: { name: string; email: string; passwordHash: string; role?: "client" | "admin" }) {
+  const db = await requireDb();
+  const id = randomUUID();
+  const [profile] = await db
+    .insert(profiles)
+    .values({
+      id,
+      name: input.name.trim() || "Cliente AODA",
+      email: input.email.trim().toLowerCase(),
+      role: input.role ?? "client",
+    })
+    .returning();
+  await db.insert(userCredentials).values({ userId: id, passwordHash: input.passwordHash });
+  return profile;
+}
+
+export async function setUserPassword(userId: string, passwordHash: string) {
+  const db = await requireDb();
+  await db
+    .insert(userCredentials)
+    .values({ userId, passwordHash })
+    .onConflictDoUpdate({ target: userCredentials.userId, set: { passwordHash, updatedAt: new Date() } });
+}
+
+export async function ensureAdminAccount(input: { name?: string; email: string; password: string; passwordHash: string }) {
+  const normalized = input.email.trim().toLowerCase();
+  const existing = await getProfileByEmail(normalized);
+  if (!existing) {
+    return createProfileWithPassword({
+      name: input.name || normalized.split("@")[0] || "Administrador AODA",
+      email: normalized,
+      passwordHash: input.passwordHash,
+      role: "admin",
+    });
+  }
+
+  const db = await requireDb();
+  const [profile] = await db
+    .update(profiles)
+    .set({ role: "admin", updatedAt: new Date() })
+    .where(eq(profiles.id, existing.id))
+    .returning();
+  await setUserPassword(existing.id, input.passwordHash);
+  return profile;
+}
 function parseStringArray(value: string | null, fallback: string[]) { try { const parsed: unknown = value ? JSON.parse(value) : fallback; return Array.isArray(parsed) && parsed.every(item => typeof item === "string") ? parsed : fallback; } catch { return fallback; } }
 function serializeProduct(product: InventoryProduct) { return { id: product.id, externalId: product.externalId, name: product.name, category: product.category, categoryId: product.categoryId, image: product.image || "/aoda-favicon.png", gallery: parseStringArray(product.galleryJson, product.image ? [product.image] : []), tag: product.tag, description: product.description, colors: parseStringArray(product.colorsJson, ["AODA"]), sizes: parseStringArray(product.sizesJson, ["Único"]), price: product.price, stock: product.stock, lowStockThreshold: product.lowStockThreshold, active: product.active }; }
 export type CatalogProductInput = { name: string; category: string; image: string; gallery: string[]; tag: string; description: string; colors: string[]; sizes: string[]; price: number; stock: number; lowStockThreshold?: number };

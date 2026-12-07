@@ -1,12 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { createCategory, createInventoryProduct, createOrderWithInventory, deleteCategory, deleteInventoryProduct, getOrderById, getOrderStats, getPublicStoreSettings, getStoreSettings, isProductImageReferenced, listAuditLogs, listCategories, listCustomerNotifications, listFavorites, listInventory, listInventoryForAdmin, listLowStock, listOrderStatusHistory, listOrdersForAdmin, listOrdersForUser, listProfilesForAdmin, logCustomerNotification, recordAuditLog, setInventoryActive, setInventoryStock, setPaymentProofPath, setProfileRole, toggleFavorite, updateCategory, updateInventoryProduct, updateOrderStatus, updateProfile, updateStoreSettings } from "./db";
+import { createCategory, createInventoryProduct, createOrderWithInventory, createProfileWithPassword, deleteCategory, deleteInventoryProduct, getCredentialsByEmail, getOrderById, getOrderStats, getProfileByEmail, getPublicStoreSettings, getStoreSettings, isProductImageReferenced, listAuditLogs, listCategories, listCustomerNotifications, listFavorites, listInventory, listInventoryForAdmin, listLowStock, listOrderStatusHistory, listOrdersForAdmin, listOrdersForUser, listProfilesForAdmin, logCustomerNotification, recordAuditLog, setInventoryActive, setInventoryStock, setPaymentProofPath, setProfileRole, setUserPassword, toggleFavorite, updateCategory, updateInventoryProduct, updateOrderStatus, updateProfile, updateStoreSettings } from "./db";
 import { deletePaymentProof, deleteProductImage, paymentProofSignedUrl, storagePut, storagePutProof } from "./storage";
 import { notifyCustomerWhatsApp, notifyOwner, renderCustomerMessage } from "./_core/notification";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { systemRouter } from "./_core/systemRouter";
 import { canUploadProof, canViewProof } from "./orderRules";
-import { storageBucket } from "./supabase";
+import { SESSION_COOKIE, createSessionToken, getSessionCookieOptions, hashPassword, verifyPassword } from "./auth";
 
 const productInput = z.object({ name: z.string().trim().min(2).max(255), category: z.string().trim().min(2).max(80), image: z.string().trim().min(1), gallery: z.array(z.string().trim().min(1)).max(12), tag: z.string().trim().min(1).max(120), description: z.string().trim().min(2).max(3000), colors: z.array(z.string().trim().min(1).max(80)).min(1).max(20), sizes: z.array(z.string().trim().min(1).max(40)).min(1).max(20), price: z.number().int().min(0).max(100000000), stock: z.number().int().min(0).max(100000), lowStockThreshold: z.number().int().min(0).max(100000).optional() });
 const categoryInput = z.object({ name: z.string().trim().min(2).max(80), description: z.string().trim().max(1000).optional(), image: z.string().trim().max(2048).optional(), active: z.boolean().optional() });
@@ -75,7 +75,7 @@ const storeSettingsInput = z.object({
 function productImageKey(value: string) {
   try {
     const parsed = new URL(value, "https://local.invalid");
-    const marker = `/object/public/${storageBucket}/`;
+    const marker = "/uploads/";
     const index = parsed.pathname.indexOf(marker);
     if (index === -1) return null;
     const key = decodeURIComponent(parsed.pathname.slice(index + marker.length));
@@ -117,7 +117,63 @@ export const appRouter = router({
   system: systemRouter,
   auth: router({
     me: publicProcedure.query(({ ctx }) => ctx.user),
-    logout: protectedProcedure.mutation(() => ({ success: true } as const)),
+    register: publicProcedure.input(z.object({
+      name: z.string().trim().min(2).max(120),
+      email: z.string().trim().email().max(320),
+      password: z.string().min(8).max(200),
+    })).mutation(async ({ ctx, input }) => {
+      const email = input.email.trim().toLowerCase();
+      const existing = await getProfileByEmail(email);
+      if (existing) {
+        throw new TRPCError({ code: "CONFLICT", message: "Já existe uma conta com este e-mail." });
+      }
+
+      try {
+        const profile = await createProfileWithPassword({
+          name: input.name,
+          email,
+          passwordHash: await hashPassword(input.password),
+          role: "client",
+        });
+        const token = await createSessionToken(profile.id);
+        ctx.res.cookie(SESSION_COOKIE, token, getSessionCookieOptions(ctx.req));
+        return profile;
+      } catch (error) {
+        if (error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "23505") {
+          throw new TRPCError({ code: "CONFLICT", message: "Já existe uma conta com este e-mail." });
+        }
+        throw error;
+      }
+    }),
+    login: publicProcedure.input(z.object({
+      email: z.string().trim().email().max(320),
+      password: z.string().min(1).max(200),
+    })).mutation(async ({ ctx, input }) => {
+      const record = await getCredentialsByEmail(input.email);
+      const valid = record ? await verifyPassword(input.password, record.passwordHash) : false;
+      if (!record || !valid) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "E-mail ou palavra-passe incorretos." });
+      }
+      const token = await createSessionToken(record.profile.id);
+      ctx.res.cookie(SESSION_COOKIE, token, getSessionCookieOptions(ctx.req));
+      return record.profile;
+    }),
+    logout: publicProcedure.mutation(({ ctx }) => {
+      ctx.res.clearCookie(SESSION_COOKIE, { path: "/" });
+      return { success: true } as const;
+    }),
+    changePassword: protectedProcedure.input(z.object({
+      currentPassword: z.string().min(1).max(200),
+      newPassword: z.string().min(8).max(200),
+    })).mutation(async ({ ctx, input }) => {
+      const record = await getCredentialsByEmail(ctx.user.email);
+      const valid = record ? await verifyPassword(input.currentPassword, record.passwordHash) : false;
+      if (!record || !valid) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "A palavra-passe atual não está correta." });
+      }
+      await setUserPassword(ctx.user.id, await hashPassword(input.newPassword));
+      return { success: true } as const;
+    }),
     updateProfile: protectedProcedure.input(z.object({
       name: z.string().trim().min(2).max(120).optional(),
       email: z.string().trim().email().max(320).optional(),

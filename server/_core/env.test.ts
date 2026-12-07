@@ -14,9 +14,6 @@ describe("ambiente do servidor", () => {
     expect(() =>
       validateServerEnvironment({
         DATABASE_URL: "not-a-url",
-        SUPABASE_URL: "https://project.supabase.co",
-        SUPABASE_ANON_KEY: "anon-key",
-        SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
       }),
     ).toThrow("DATABASE_URL");
   });
@@ -35,6 +32,7 @@ describe("ambiente do servidor", () => {
       NODE_ENV: "production",
       DATABASE_URL: "postgresql://user:pass@db.example.com:5432/postgres",
       CORS_ALLOWED_ORIGINS: "https://app.aoda.com",
+      SESSION_SECRET: "a".repeat(64),
     });
     expect(config.NODE_ENV).toBe("production");
     expect(config.CORS_ALLOWED_ORIGINS).toEqual(["https://app.aoda.com"]);
