@@ -46,6 +46,9 @@ pids
 *.pid.lock
 *.bak
 
+# Ficheiros enviados em runtime (imagens de produto e comprovativos privados)
+uploads/
+
 # Coverage directory used by tools like istanbul
 coverage/
 *.lcov

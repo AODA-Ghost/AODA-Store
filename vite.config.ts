@@ -2,12 +2,44 @@ import { jsxLocPlugin } from "@builder.io/vite-plugin-jsx-loc";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
-const plugins = [react(), tailwindcss(), jsxLocPlugin()];
+/**
+ * Injeta o script de analytics apenas quando o endpoint e o website id estão
+ * configurados. Sem isto, o build deixava `%VITE_ANALYTICS_ENDPOINT%` no HTML.
+ */
+function analyticsPlugin(): Plugin {
+  let endpoint = "";
+  let websiteId = "";
 
-export default defineConfig({
-  plugins,
+  return {
+    name: "aoda-analytics",
+    configResolved(config) {
+      endpoint = (config.env.VITE_ANALYTICS_ENDPOINT ?? "").trim().replace(/\/+$/, "");
+      websiteId = (config.env.VITE_ANALYTICS_WEBSITE_ID ?? "").trim();
+    },
+    transformIndexHtml() {
+      if (!endpoint || !websiteId) return [];
+      return [
+        {
+          tag: "script",
+          attrs: { defer: true, src: `${endpoint}/umami`, "data-website-id": websiteId },
+          injectTo: "body" as const,
+        },
+      ];
+    },
+  };
+}
+
+export default defineConfig(({ command }) => ({
+  // O plugin de localização de JSX só serve para desenvolvimento: em produção
+  // expunha caminhos e linhas do código-fonte em atributos data-loc no DOM.
+  plugins: [
+    ...(command === "serve" ? [jsxLocPlugin()] : []),
+    react(),
+    tailwindcss(),
+    analyticsPlugin(),
+  ],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),
@@ -44,4 +76,4 @@ export default defineConfig({
       deny: ["**/.*"],
     },
   },
-});
+}));

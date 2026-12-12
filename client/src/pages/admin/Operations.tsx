@@ -18,7 +18,7 @@ export default function Operations({ onNavigate, onOpenOrders }: { onNavigate: (
   const peak = Math.max(1, ...months.map((item) => item.revenue));
   const top = stats?.topProducts ?? [];
 
-  if (statsQuery.isError) return <p className="admin-error">Não foi possível carregar o painel operacional. Verifica a base de dados e tenta novamente.</p>;
+  if (statsQuery.isError) return <p className="admin-error">Não foi possível carregar o painel operacional. Tenta novamente dentro de instantes.</p>;
 
   return (
     <section className="operations-panel">

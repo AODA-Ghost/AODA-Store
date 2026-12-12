@@ -30,11 +30,11 @@ export default function Admin() {
   const { user, loading, isAuthenticated, logout } = useAuth();
   if (loading) return <AdminAccess title="A preparar o estúdio." message="Estamos a confirmar o teu perfil AODA." onLogout={logout} />;
   if (!isAuthenticated) return <Redirect to="/login" />;
-  if (user?.role !== "admin") return <AdminAccess title="Este é um perfil Cliente." message="O teu perfil pode guardar peças e comprar. A gestão do catálogo está reservada ao administrador." onLogout={logout} />;
+  if (user?.role !== "admin") return <AdminAccess title="Este é um perfil Cliente." message="O teu perfil pode guardar peças e comprar. A gestão do catálogo está reservada ao administrador." onLogout={logout} showHelp />;
   return <AdminWorkspace logout={logout} adminName={user.name} />;
 }
 
-function AdminAccess({ title, message, onLogout }: { title: string; message: string; onLogout: () => Promise<void> }) {
+function AdminAccess({ title, message, onLogout, showHelp = false }: { title: string; message: string; onLogout: () => Promise<void>; showHelp?: boolean }) {
   return (
     <div className="admin-access">
       <div>
@@ -42,9 +42,11 @@ function AdminAccess({ title, message, onLogout }: { title: string; message: str
         <p className="eyebrow dark"><span /> AODA / acesso protegido</p>
         <h1>{title}</h1>
         <p>{message}</p>
-        <p style={{ marginTop: "0.5rem", opacity: 0.8 }}>
-          O acesso de gestão é atribuído na base de dados através do perfil em <strong>public.profiles</strong>, com <strong>role = 'admin'</strong>. Se o teu email ainda não tiver essa role, o estúdio continua bloqueado até a conta ser promovida.
-        </p>
+        {showHelp ? (
+          <p style={{ marginTop: "0.5rem", opacity: 0.8 }}>
+            Se acreditas que devias ter acesso ao estúdio, contacta a equipa AODA para que a tua conta seja autorizada.
+          </p>
+        ) : null}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Link href="/account" className="button button-dark">Ir para a minha conta <ChevronRight size={17} /></Link>
           <button type="button" className="button button-ghost" onClick={() => { void onLogout().finally(() => { window.location.href = "/login"; }); }}>Sair</button>

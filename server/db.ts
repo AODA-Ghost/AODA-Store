@@ -3,6 +3,7 @@ import postgres from "postgres";
 import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { adminAuditLogs, categories, customerNotifications, favorites, inventoryProducts, orderItems, orderStatusHistory, orders, profiles, storeSettings, userCredentials, type InventoryProduct, type Order, type OrderItem, type OrderStatus, type Profile, type StoreSettings } from "../drizzle/schema";
+import { UserFacingError } from "./errors";
 import { aggregateRequestedQuantities } from "./inventoryUtils";
 import { canTransition } from "./orderRules";
 
@@ -43,7 +44,7 @@ export function getDb() {
 export function getConnectionError() {
   return _connectionError;
 }
-async function requireDb() { const db = getDb(); if (!db) throw new Error("A base de dados não está disponível. Configure DATABASE_URL."); return db; }
+async function requireDb() { const db = getDb(); if (!db) throw new UserFacingError("O serviço está temporariamente indisponível. Tenta novamente dentro de instantes."); return db; }
 
 export const FALLBACK_STORE_SETTINGS: StoreSettings = {
   id: 1,
@@ -109,7 +110,7 @@ export async function updateStoreSettings(input: StoreSettingsInput, actor: Prof
   await ensureStoreSettingsRow(db);
   const current = await loadStoreSettings(db);
   if (!(input.transferEnabled ?? current.transferEnabled) && !(input.codEnabled ?? current.codEnabled)) {
-    throw new Error("Ativa pelo menos um método de pagamento.");
+    throw new UserFacingError("Ativa pelo menos um método de pagamento.");
   }
   const updated = await db.update(storeSettings).set({
     ...input,
@@ -326,9 +327,9 @@ export async function listCategories(options: { includeInactive?: boolean } = {}
 export async function createCategory(input: CategoryInput) {
   const db = await requireDb();
   const name = normalizeCategoryName(input.name);
-  if (name.length < 2) throw new Error("O nome da categoria tem de ter pelo menos 2 caracteres.");
+  if (name.length < 2) throw new UserFacingError("O nome da categoria tem de ter pelo menos 2 caracteres.");
   const duplicate = (await db.select({ id: categories.id }).from(categories).where(sql`lower(${categories.name}) = ${name.toLowerCase()}`).limit(1))[0];
-  if (duplicate) throw new Error("Já existe uma categoria com este nome.");
+  if (duplicate) throw new UserFacingError("Já existe uma categoria com este nome.");
   const slug = await uniqueCategorySlug(db, categorySlug(name));
   try {
     const result = await db.insert(categories).values({
@@ -341,19 +342,19 @@ export async function createCategory(input: CategoryInput) {
     return result[0];
   } catch (error) {
     const code = typeof error === "object" && error && "code" in error ? String((error as { code?: string }).code) : undefined;
-    if (code === "23505") throw new Error("Já existe uma categoria com este nome.");
+    if (code === "23505") throw new UserFacingError("Já existe uma categoria com este nome.");
     throw error;
   }
 }
 export async function updateCategory(id: string, input: Partial<CategoryInput>) {
   const db = await requireDb();
   const current = (await db.select().from(categories).where(eq(categories.id, id)).limit(1))[0];
-  if (!current) throw new Error("Categoria não encontrada.");
+  if (!current) throw new UserFacingError("Categoria não encontrada.");
   const name = input.name !== undefined ? normalizeCategoryName(input.name) : current.name;
-  if (name.length < 2) throw new Error("O nome da categoria tem de ter pelo menos 2 caracteres.");
+  if (name.length < 2) throw new UserFacingError("O nome da categoria tem de ter pelo menos 2 caracteres.");
   if (name.toLowerCase() !== current.name.toLowerCase()) {
     const duplicate = (await db.select({ id: categories.id }).from(categories).where(and(sql`lower(${categories.name}) = ${name.toLowerCase()}`, sql`${categories.id} <> ${id}`)).limit(1))[0];
-    if (duplicate) throw new Error("Já existe uma categoria com este nome.");
+    if (duplicate) throw new UserFacingError("Já existe uma categoria com este nome.");
   }
   const slug = name.toLowerCase() === current.name.toLowerCase() ? current.slug : await uniqueCategorySlug(db, categorySlug(name));
   const updated = await db.update(categories).set({
@@ -373,9 +374,9 @@ export async function updateCategory(id: string, input: Partial<CategoryInput>) 
 export async function deleteCategory(id: string) {
   const db = await requireDb();
   const current = (await db.select().from(categories).where(eq(categories.id, id)).limit(1))[0];
-  if (!current) throw new Error("Categoria não encontrada.");
+  if (!current) throw new UserFacingError("Categoria não encontrada.");
   const products = (await db.select({ id: inventoryProducts.id }).from(inventoryProducts).where(eq(inventoryProducts.categoryId, id)).limit(1))[0];
-  if (products) throw new Error("Esta categoria ainda tem peças associadas. Move-as ou arquiva a categoria em vez de eliminar.");
+  if (products) throw new UserFacingError("Esta categoria ainda tem peças associadas. Move-as ou arquiva a categoria em vez de eliminar.");
   await db.delete(categories).where(eq(categories.id, id));
   return current;
 }
@@ -397,22 +398,22 @@ export async function listInventory() {
 export async function listInventoryForAdmin() { await ensureInventorySeed(); const db = await requireDb(); return (await db.select().from(inventoryProducts).orderBy(asc(inventoryProducts.category), asc(inventoryProducts.name))).map(serializeProduct); }
 export async function listLowStock() { await ensureInventorySeed(); const db = await requireDb(); return (await db.select().from(inventoryProducts).where(and(eq(inventoryProducts.active, true), lte(inventoryProducts.stock, inventoryProducts.lowStockThreshold)))).map(serializeProduct); }
 export async function createInventoryProduct(input: CatalogProductInput) { const db = await requireDb(); const settings = await getStoreSettings(); const externalId = `aoda-${input.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 90)}-${crypto.randomUUID().slice(0, 6)}`; const categoryId = await resolveCategoryId(db, input.category).catch(() => null); await db.insert(inventoryProducts).values({ externalId, name: input.name, category: input.category, categoryId, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold ?? settings.defaultLowStockThreshold }); return externalId; }
-export async function updateInventoryProduct(externalId: string, input: CatalogProductInput) { const db = await requireDb(); const settings = await getStoreSettings(); const categoryId = await resolveCategoryId(db, input.category).catch(() => null); const result = await db.update(inventoryProducts).set({ name: input.name, category: input.category, categoryId, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold ?? settings.defaultLowStockThreshold, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id }); if (!result.length) throw new Error("A peça não existe no inventário do estúdio."); }
-export async function setInventoryStock(externalId: string, stock: number) { const db = await requireDb(); const result = await db.update(inventoryProducts).set({ stock, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id }); if (!result.length) throw new Error("A peça não existe no inventário do estúdio."); }
+export async function updateInventoryProduct(externalId: string, input: CatalogProductInput) { const db = await requireDb(); const settings = await getStoreSettings(); const categoryId = await resolveCategoryId(db, input.category).catch(() => null); const result = await db.update(inventoryProducts).set({ name: input.name, category: input.category, categoryId, image: input.image, galleryJson: JSON.stringify(input.gallery), tag: input.tag, description: input.description, colorsJson: JSON.stringify(input.colors), sizesJson: JSON.stringify(input.sizes), price: input.price, stock: input.stock, lowStockThreshold: input.lowStockThreshold ?? settings.defaultLowStockThreshold, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id }); if (!result.length) throw new UserFacingError("A peça não existe no inventário do estúdio."); }
+export async function setInventoryStock(externalId: string, stock: number) { const db = await requireDb(); const result = await db.update(inventoryProducts).set({ stock, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id }); if (!result.length) throw new UserFacingError("A peça não existe no inventário do estúdio."); }
 
 export async function setInventoryActive(externalId: string, active: boolean) {
   const db = await requireDb();
   const result = await db.update(inventoryProducts).set({ active, updatedAt: new Date() }).where(eq(inventoryProducts.externalId, externalId)).returning({ id: inventoryProducts.id, name: inventoryProducts.name });
-  if (!result.length) throw new Error("A peça não existe no inventário do estúdio.");
+  if (!result.length) throw new UserFacingError("A peça não existe no inventário do estúdio.");
   return result[0];
 }
 
 export async function deleteInventoryProduct(externalId: string) {
   const db = await requireDb();
   const product = (await db.select({ id: inventoryProducts.id, name: inventoryProducts.name, image: inventoryProducts.image, galleryJson: inventoryProducts.galleryJson }).from(inventoryProducts).where(eq(inventoryProducts.externalId, externalId)).limit(1))[0];
-  if (!product) throw new Error("A peça não existe no inventário do estúdio.");
+  if (!product) throw new UserFacingError("A peça não existe no inventário do estúdio.");
   const usedInOrders = (await db.select({ id: orderItems.id }).from(orderItems).where(eq(orderItems.inventoryProductId, product.id)).limit(1))[0];
-  if (usedInOrders) throw new Error("Esta peça já faz parte de encomendas. Arquiva-a em vez de eliminar para preservar o histórico.");
+  if (usedInOrders) throw new UserFacingError("Esta peça já faz parte de encomendas. Arquiva-a em vez de eliminar para preservar o histórico.");
   await db.delete(inventoryProducts).where(eq(inventoryProducts.id, product.id));
   return product;
 }
@@ -423,19 +424,19 @@ export async function isProductImageReferenced(url: string) {
   return rows.length > 0;
 }
 export async function listFavorites(userId: string) { const db = await requireDb(); const rows = await db.select({ externalId: inventoryProducts.externalId }).from(favorites).innerJoin(inventoryProducts, eq(favorites.productId, inventoryProducts.id)).where(eq(favorites.userId, userId)); return rows.map(row => row.externalId); }
-export async function toggleFavorite(userId: string, externalId: string) { const db = await requireDb(); const product = (await db.select({ id: inventoryProducts.id }).from(inventoryProducts).where(eq(inventoryProducts.externalId, externalId)).limit(1))[0]; if (!product) throw new Error("Produto não encontrado."); const existing = (await db.select({ id: favorites.id }).from(favorites).where(and(eq(favorites.userId, userId), eq(favorites.productId, product.id))).limit(1))[0]; if (existing) await db.delete(favorites).where(eq(favorites.id, existing.id)); else await db.insert(favorites).values({ userId, productId: product.id }); return listFavorites(userId); }
+export async function toggleFavorite(userId: string, externalId: string) { const db = await requireDb(); const product = (await db.select({ id: inventoryProducts.id }).from(inventoryProducts).where(eq(inventoryProducts.externalId, externalId)).limit(1))[0]; if (!product) throw new UserFacingError("Produto não encontrado."); const existing = (await db.select({ id: favorites.id }).from(favorites).where(and(eq(favorites.userId, userId), eq(favorites.productId, product.id))).limit(1))[0]; if (existing) await db.delete(favorites).where(eq(favorites.id, existing.id)); else await db.insert(favorites).values({ userId, productId: product.id }); return listFavorites(userId); }
 export type OrderRequest = { paymentMethod: "transfer" | "cod"; customerName: string; customerEmail: string; customerPhone: string; shippingAddress: string; province: string; municipality: string; idempotencyKey?: string; items: { externalId: string; quantity: number; selectedSize: string; selectedColor: string }[] };
 
 const idempotencyCache = new Map<string, { orderId: string; orderNumber: string; subtotal: number; shippingFee: number; total: number; newlyLowStock: { name: string; stock: number }[]; inserted: boolean; expiresAt: number }>();
 
-export async function createOrderWithInventory(userId: string | null, input: OrderRequest) { await ensureInventorySeed(); const db = await requireDb(); const requested = aggregateRequestedQuantities(input.items); if (!requested.length) throw new Error("A encomenda não contém produtos.");
+export async function createOrderWithInventory(userId: string | null, input: OrderRequest) { await ensureInventorySeed(); const db = await requireDb(); const requested = aggregateRequestedQuantities(input.items); if (!requested.length) throw new UserFacingError("A encomenda não contém produtos.");
   await ensureStoreSettingsRow(db);
   const settings = await loadStoreSettings(db);
-  if (requested.length > settings.maxItemsPerOrder) throw new Error(`Uma encomenda pode ter no máximo ${settings.maxItemsPerOrder} peças distintas.`);
+  if (requested.length > settings.maxItemsPerOrder) throw new UserFacingError(`Uma encomenda pode ter no máximo ${settings.maxItemsPerOrder} peças distintas.`);
   const overLimit = requested.find(line => line.quantity > settings.maxItemQuantity);
-  if (overLimit) throw new Error(`Cada peça pode ter no máximo ${settings.maxItemQuantity} unidades por encomenda.`);
-  if (input.paymentMethod === "transfer" && !settings.transferEnabled) throw new Error("O pagamento por transferência está indisponível neste momento.");
-  if (input.paymentMethod === "cod" && !settings.codEnabled) throw new Error("O pagamento na entrega está indisponível neste momento.");
+  if (overLimit) throw new UserFacingError(`Cada peça pode ter no máximo ${settings.maxItemQuantity} unidades por encomenda.`);
+  if (input.paymentMethod === "transfer" && !settings.transferEnabled) throw new UserFacingError("O pagamento por transferência está indisponível neste momento.");
+  if (input.paymentMethod === "cod" && !settings.codEnabled) throw new UserFacingError("O pagamento na entrega está indisponível neste momento.");
   const idempotencyKey = input.idempotencyKey?.trim();
   if (idempotencyKey) {
     const cached = idempotencyCache.get(idempotencyKey.toLowerCase());
@@ -455,7 +456,7 @@ export async function createOrderWithInventory(userId: string | null, input: Ord
 
       const externalIds = requested.map(item => item.externalId);
       const products = await tx.select().from(inventoryProducts).where(and(inArray(inventoryProducts.externalId, externalIds), eq(inventoryProducts.active, true)));
-      if (products.length !== externalIds.length) throw new Error("Uma ou mais peças já não estão disponíveis.");
+      if (products.length !== externalIds.length) throw new UserFacingError("Uma ou mais peças já não estão disponíveis.");
       const byId = new Map(products.map(product => [product.externalId, product]));
       const newlyLowStock: { name: string; stock: number }[] = [];
       for (const line of requested) {
@@ -463,7 +464,7 @@ export async function createOrderWithInventory(userId: string | null, input: Ord
         const nextStock = product.stock - line.quantity;
         if (product.stock > product.lowStockThreshold && nextStock <= product.lowStockThreshold) newlyLowStock.push({ name: product.name, stock: nextStock });
         const result = await tx.update(inventoryProducts).set({ stock: sql`${inventoryProducts.stock} - ${line.quantity}`, updatedAt: new Date() }).where(and(eq(inventoryProducts.id, product.id), gte(inventoryProducts.stock, line.quantity))).returning({ id: inventoryProducts.id });
-        if (!result.length) throw new Error(`${product.name} já não tem stock suficiente.`);
+        if (!result.length) throw new UserFacingError(`${product.name} já não tem stock suficiente.`);
       }
       const subtotal = requested.reduce((sum, line) => sum + (byId.get(line.externalId)?.price || 0) * line.quantity, 0);
       const shippingFee = settings.freeShippingThreshold > 0 && subtotal >= settings.freeShippingThreshold ? 0 : settings.shippingFee;
@@ -484,7 +485,7 @@ export async function createOrderWithInventory(userId: string | null, input: Ord
         return { orderId: existing.id, orderNumber: existing.orderNumber, subtotal: existing.subtotal, shippingFee: existing.shippingFee, total: existing.total, newlyLowStock: [], inserted: false };
       }
     }
-    throw new Error(message);
+    throw new UserFacingError(message);
   }
 }
 
@@ -577,7 +578,7 @@ export async function getOrderById(orderId: string): Promise<Order | undefined> 
 export async function setPaymentProofPath(orderId: string, path: string) {
   const db = await requireDb();
   const result = await db.update(orders).set({ paymentProofPath: path, updatedAt: new Date() }).where(eq(orders.id, orderId)).returning({ id: orders.id });
-  if (!result.length) throw new Error("Encomenda não encontrada.");
+  if (!result.length) throw new UserFacingError("Encomenda não encontrada.");
 }
 
 export async function getOrderStats() {
@@ -633,8 +634,8 @@ export async function updateOrderStatus(orderId: string, nextStatus: OrderStatus
   const db = await requireDb();
   return db.transaction(async tx => {
     const current = (await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1).for("update"))[0];
-    if (!current) throw new Error("Encomenda não encontrada.");
-    if (!canTransition(current.status, nextStatus)) throw new Error(`Transição inválida: ${current.status} → ${nextStatus}.`);
+    if (!current) throw new UserFacingError("Encomenda não encontrada.");
+    if (!canTransition(current.status, nextStatus)) throw new UserFacingError(`Transição inválida: ${current.status} → ${nextStatus}.`);
     const items = (await loadOrderItems(tx, [orderId])).get(orderId) ?? [];
     if (nextStatus === "cancelled") {
       for (const item of items) {
@@ -739,11 +740,11 @@ export async function listProfilesForAdmin(input: { search?: string; role?: "cli
 export async function setProfileRole(profileId: string, role: "client" | "admin", actor: Profile | null) {
   const db = await requireDb();
   const target = (await db.select().from(profiles).where(eq(profiles.id, profileId)).limit(1))[0];
-  if (!target) throw new Error("Utilizador não encontrado.");
-  if (actor?.id === profileId && role !== "admin") throw new Error("Não podes remover o teu próprio acesso de administrador.");
+  if (!target) throw new UserFacingError("Utilizador não encontrado.");
+  if (actor?.id === profileId && role !== "admin") throw new UserFacingError("Não podes remover o teu próprio acesso de administrador.");
   if (role === "client" && target.role === "admin") {
     const admins = await db.select({ count: sql<number>`count(*)::int` }).from(profiles).where(eq(profiles.role, "admin"));
-    if (Number(admins[0]?.count ?? 0) <= 1) throw new Error("Tem de existir pelo menos um administrador ativo.");
+    if (Number(admins[0]?.count ?? 0) <= 1) throw new UserFacingError("Tem de existir pelo menos um administrador ativo.");
   }
   const updated = await db.update(profiles).set({ role, updatedAt: new Date() }).where(eq(profiles.id, profileId)).returning();
   return updated[0];

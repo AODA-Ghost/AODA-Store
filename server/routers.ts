@@ -6,6 +6,7 @@ import { notifyCustomerWhatsApp, notifyOwner, renderCustomerMessage } from "./_c
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { systemRouter } from "./_core/systemRouter";
 import { canUploadProof, canViewProof } from "./orderRules";
+import { userMessageFrom, UserFacingError } from "./errors";
 import { SESSION_COOKIE, createSessionToken, getSessionCookieOptions, hashPassword, verifyPassword } from "./auth";
 
 const productInput = z.object({ name: z.string().trim().min(2).max(255), category: z.string().trim().min(2).max(80), image: z.string().trim().min(1), gallery: z.array(z.string().trim().min(1)).max(12), tag: z.string().trim().min(1).max(120), description: z.string().trim().min(2).max(3000), colors: z.array(z.string().trim().min(1).max(80)).min(1).max(20), sizes: z.array(z.string().trim().min(1).max(40)).min(1).max(20), price: z.number().int().min(0).max(100000000), stock: z.number().int().min(0).max(100000), lowStockThreshold: z.number().int().min(0).max(100000).optional() });
@@ -226,7 +227,7 @@ export const appRouter = router({
         return settings;
       } catch (error) {
         console.error("[Update Settings] Error:", error);
-        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Não foi possível guardar as definições." });
+        throw new TRPCError({ code: "BAD_REQUEST", message: userMessageFrom(error, "Não foi possível guardar as definições.") });
       }
     }),
   }),
@@ -243,7 +244,7 @@ export const appRouter = router({
         await recordAuditLog(ctx.user, { action: "customer.setRole", entityType: "profile", entityId: input.profileId, metadata: { role: input.role } });
         return profile;
       } catch (error) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Não foi possível alterar a permissão." });
+        throw new TRPCError({ code: "BAD_REQUEST", message: userMessageFrom(error, "Não foi possível alterar a permissão.") });
       }
     }),
   }),
@@ -320,7 +321,7 @@ export const appRouter = router({
         await recordAuditLog(ctx.user, { action: "category.remove", entityType: "category", entityId: input.id, metadata: { name: category.name } });
         return { ok: true as const };
       } catch (error) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Não foi possível eliminar a categoria." });
+        throw new TRPCError({ code: "BAD_REQUEST", message: userMessageFrom(error, "Não foi possível eliminar a categoria.") });
       }
     }),
   }),
@@ -400,7 +401,7 @@ export const appRouter = router({
         await recordAuditLog(ctx.user, { action: input.active ? "product.activate" : "product.archive", entityType: "product", entityId: input.externalId, metadata: { name: product.name } });
         return { ok: true as const, active: input.active };
       } catch (error) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Não foi possível alterar o estado do produto." });
+        throw new TRPCError({ code: "BAD_REQUEST", message: userMessageFrom(error, "Não foi possível alterar o estado do produto.") });
       }
     }),
     remove: adminProcedure.input(z.object({ externalId: z.string().min(1).max(128) })).mutation(async ({ ctx, input }) => {
@@ -425,7 +426,7 @@ export const appRouter = router({
         await recordAuditLog(ctx.user, { action: "product.remove", entityType: "product", entityId: input.externalId, metadata: { name: product.name } });
         return { ok: true as const };
       } catch (error) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Não foi possível eliminar o produto." });
+        throw new TRPCError({ code: "BAD_REQUEST", message: userMessageFrom(error, "Não foi possível eliminar o produto.") });
       }
     }),
     removeImage: adminProcedure.input(z.object({ url: z.string().trim().min(1).max(2048) })).mutation(async ({ ctx, input }) => {
@@ -500,6 +501,9 @@ export const appRouter = router({
         }
         return order;
       } catch (error) {
+        if (error instanceof UserFacingError) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+        }
         console.error("[Create Order] Error:", error);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",

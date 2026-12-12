@@ -22,7 +22,7 @@ export default function Dashboard({ onNavigate, onOpenOrders }: { onNavigate: (t
 
   return (
     <>
-      {failed && <p className="admin-error">Não foi possível carregar todos os indicadores. Verifica a ligação à base de dados e tenta novamente.</p>}
+      {failed && <p className="admin-error">Não foi possível carregar todos os indicadores. Tenta novamente dentro de instantes.</p>}
       <section className="metrics-grid">
         <Metric icon={<CreditCard />} label="Vendas registadas" value={statsQuery.isError ? "Erro" : statsQuery.isLoading ? "—" : formatKz(stats?.totalRevenue ?? 0)} note={`${stats?.pendingOrders ?? 0} ${(stats?.pendingOrders ?? 0) === 1 ? "aguarda" : "aguardam"} confirmação`} />
         <Metric icon={<ShoppingBag />} label="Encomendas" value={statsQuery.isError ? "Erro" : statsQuery.isLoading ? "—" : String(stats?.totalOrders ?? 0)} note={`${stats?.paidOrders ?? 0} válidas · ${stats?.cancelledOrders ?? 0} canceladas`} />
